@@ -20,7 +20,7 @@ RUN set -eu; \
     rm /tmp/plexamp.tar.bz2; \
     test -f /plexamp/js/index.js
 
-COPY asound.conf /etc/asound.conf
+COPY asound.conf /etc/asound.conf.in
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 

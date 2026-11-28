@@ -1,5 +1,12 @@
 # HouseCast server stack.
 #
+# Plex only shows a cast target to the account that owns it, so there is one
+# Plexamp instance per Plex account that should be able to cast (plexamp,
+# plexamp-2, ...). Each writes its own FIFO / Snapcast stream; the "HouseCast"
+# meta stream plays whichever is active and every zone listens to that.
+# To add an account: copy the plexamp-2 block (new name, FIFO, volume), add it
+# to HC_STREAMS and HC_PLEXAMP in .env, and claim it.
+#
 # Only ONE fixed LAN IP is needed (HC_SERVER_IP):
 #  - snapserver and admin share it (admin joins snapserver's network
 #    namespace), because phones remember it: audio on :1704, admin on :8080.
@@ -15,6 +22,10 @@ services:
     container_name: housecast-snapserver
     hostname: housecast
     restart: unless-stopped
+    environment:
+      # Name=fifo per Plexamp instance; names show up as streams in the admin.
+      HC_STREAMS: ${HC_STREAMS:-Owner=plexamp,Family=plexamp-2}
+      HC_META_STREAM: HouseCast
     volumes:
       - snapfifo:/snapfifo
       - snapdata:/var/lib/snapserver
@@ -34,7 +45,8 @@ services:
     environment:
       HC_SNAPSERVER_HOST: 127.0.0.1
       HC_SNAPSERVER_PUBLIC_HOST: ${HC_SERVER_IP}
-      HC_PLEXAMP: Plexamp=http://plexamp:32500
+      HC_PLEXAMP: ${HC_PLEXAMP:-Owner=http://plexamp:32500,Family=http://plexamp-2:32500}
+      HC_DEFAULT_STREAM: HouseCast
       HC_ADVERTISE_HOST: ${HC_SERVER_IP}
       HC_ADMIN_PASSWORD: ${HC_ADMIN_PASSWORD:-}
       HC_NODE_TOKEN: ${HC_NODE_TOKEN:-}
@@ -54,9 +66,11 @@ services:
     restart: unless-stopped
     depends_on: [snapserver]
     environment:
-      # Only needed for the very first start; get one at https://plex.tv/claim (valid 4 min).
+      # Only needed for the very first start; get one at https://plex.tv/claim
+      # while signed in as the account that should cast (valid 4 min).
       PLEXAMP_CLAIM_TOKEN: ${PLEXAMP_CLAIM_TOKEN:-}
       PLEXAMP_PLAYER_NAME: ${PLEXAMP_PLAYER_NAME:-HouseCast}
+      HC_FIFO: /snapfifo/plexamp
       TZ: ${TZ:-America/Toronto}
     volumes:
       - snapfifo:/snapfifo
@@ -65,6 +79,25 @@ services:
     # Plexamp registers every interface address with plex.tv, and clients that
     # pick an unreachable bridge address fail with "Couldn't start playback".
     # The admin (also on the LAN network) still reaches it by name.
+    networks:
+      lan: {}
+
+  # Second Plex account (e.g. a Plex Home member). Same image, own sign-in,
+  # own FIFO. Claim with a token generated while signed in as that account.
+  plexamp-2:
+    image: housecast-plexamp:1
+    container_name: housecast-plexamp-2
+    hostname: housecast-plexamp-2
+    restart: unless-stopped
+    depends_on: [snapserver]
+    environment:
+      PLEXAMP_CLAIM_TOKEN: ${PLEXAMP2_CLAIM_TOKEN:-}
+      PLEXAMP_PLAYER_NAME: ${PLEXAMP_PLAYER_NAME:-HouseCast}
+      HC_FIFO: /snapfifo/plexamp-2
+      TZ: ${TZ:-America/Toronto}
+    volumes:
+      - snapfifo:/snapfifo
+      - plexamp2:/root/.local/share/Plexamp
     networks:
       lan: {}
 
@@ -78,4 +111,5 @@ volumes:
   snapfifo: {}
   snapdata: {}
   plexamp: {}
+  plexamp2: {}
   admindata: {}

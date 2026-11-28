@@ -24,6 +24,10 @@ CREATE TABLE IF NOT EXISTS nodes (
     status      TEXT NOT NULL DEFAULT '{}',
     latency     TEXT NOT NULL DEFAULT '{}'   -- route key -> ms
 );
+CREATE TABLE IF NOT EXISTS kv (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
 
@@ -82,6 +86,19 @@ class NodeDB:
             vals.append(json.dumps(v) if k in ("info", "status", "latency") else (int(v) if k == "approved" else v))
         with self._lock:
             self._conn.execute(f"UPDATE nodes SET {', '.join(cols)} WHERE id=?", (*vals, node_id))
+            self._conn.commit()
+
+    def kv_get(self, key: str, default: Any = None) -> Any:
+        with self._lock:
+            r = self._conn.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()
+        return json.loads(r[0]) if r else default
+
+    def kv_set(self, key: str, value: Any) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (key, json.dumps(value)),
+            )
             self._conn.commit()
 
     def delete(self, node_id: str) -> None:

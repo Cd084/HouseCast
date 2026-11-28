@@ -41,6 +41,9 @@ SNAP_STREAM_PORT = int(os.environ.get("HC_SNAPSERVER_STREAM_PORT", "1704"))
 # "Name=url,Name2=url2". Name should match the Snapcast stream name (the
 # ?name= in snapserver.conf) so now-playing is shown on the right zone.
 PLEXAMP = os.environ.get("HC_PLEXAMP", "Plexamp=http://plexamp:32500")
+# Zones play this stream unless pinned to another one in the UI. Normally the
+# Snapcast meta stream that follows whichever Plexamp (Plex account) is active.
+DEFAULT_STREAM = os.environ.get("HC_DEFAULT_STREAM", "HouseCast")
 PLEXAMP_TOKEN = os.environ.get("HC_PLEXAMP_TOKEN") or None
 DATA_DIR = Path(os.environ.get("HC_DATA", "/data"))
 ADMIN_USER = os.environ.get("HC_ADMIN_USER", "admin")
@@ -62,6 +65,22 @@ for part in filter(None, (p.strip() for p in PLEXAMP.split(","))):
 
 # node id -> pending commands, delivered on the next heartbeat
 commands: dict[str, list[dict[str, Any]]] = {}
+
+
+async def pause_others(started: PlexampLink) -> None:
+    """Last one to press play wins: one Plexamp per Plex account all feed the
+    same speakers, so starting one pauses whichever other one was playing."""
+    for p in players.values():
+        if p is not started and p.now_playing.get("state") == "playing":
+            log.info("%s started; pausing %s", started.name, p.name)
+            try:
+                await p.command("pause")
+            except Exception as e:
+                log.warning("couldn't pause %s: %s", p.name, e)
+
+
+for _p in players.values():
+    _p.on_started = pause_others
 
 # ---------------------------------------------------------------- auth
 
@@ -90,6 +109,16 @@ async def reconcile() -> None:
     """Make snapserver match our DB. Runs on every snapserver change and heartbeat."""
     if not snap.connected:
         return
+    stream_ids = {st["id"] for st in snap.streams()}
+    if DEFAULT_STREAM in stream_ids:
+        pinned = set(db.kv_get("pinned_groups", []))
+        for g in snap.groups():
+            if g.get("stream_id") != DEFAULT_STREAM and g["id"] not in pinned:
+                log.info("zone %s -> stream %s", g["id"], DEFAULT_STREAM)
+                try:
+                    await snap.mutate("Group.SetStream", {"id": g["id"], "stream_id": DEFAULT_STREAM})
+                except SnapcastError as e:
+                    log.warning("set stream failed: %s", e)
     nodes = {n["id"]: n for n in db.all()}
     for cid, c in snap.clients().items():
         if not c.get("connected"):
@@ -196,6 +225,7 @@ def build_state() -> dict[str, Any]:
             name: {"reachable": p.reachable, **p.now_playing} for name, p in players.items()
         },
         "auto_approve": AUTO_APPROVE,
+        "default_stream": DEFAULT_STREAM,
     }
 
 
@@ -333,6 +363,13 @@ async def edit_group(group_id: str, body: GroupEdit) -> dict[str, Any]:
         if body.name is not None:
             await snap.mutate("Group.SetName", {"id": group_id, "name": body.name})
         if body.stream_id is not None:
+            # Choosing anything but the default pins the zone to it.
+            pinned = set(db.kv_get("pinned_groups", []))
+            if body.stream_id == DEFAULT_STREAM:
+                pinned.discard(group_id)
+            else:
+                pinned.add(group_id)
+            db.kv_set("pinned_groups", sorted(pinned))
             await snap.mutate("Group.SetStream", {"id": group_id, "stream_id": body.stream_id})
         if body.muted is not None:
             await snap.mutate("Group.SetMute", {"id": group_id, "mute": body.muted})

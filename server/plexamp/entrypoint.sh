@@ -1,7 +1,9 @@
 #!/bin/sh
 set -eu
 
-FIFO=/snapfifo/plexamp
+# Each Plexamp instance (one per Plex account) writes to its own FIFO.
+FIFO=${HC_FIFO:-/snapfifo/plexamp}
+sed "s#@FIFO@#$FIFO#" /etc/asound.conf.in > /etc/asound.conf
 
 # snapserver creates the FIFO (mode=create). If Plexamp started first, ALSA's
 # file plugin would create a regular file there instead and audio would never

@@ -13,7 +13,7 @@ import itertools
 import logging
 import uuid
 import xml.etree.ElementTree as ET
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 import httpx
 
@@ -31,6 +31,8 @@ class PlexampLink:
         self.reachable = False
         self._cmd = itertools.count(1)
         self._http = httpx.AsyncClient(timeout=httpx.Timeout(40.0, connect=5.0))
+        # Called with this link when playback starts (state -> playing).
+        self.on_started: Callable[["PlexampLink"], Awaitable[None]] | None = None
 
     def _headers(self) -> dict[str, str]:
         h = {
@@ -52,8 +54,14 @@ class PlexampLink:
                     headers=self._headers(),
                 )
                 r.raise_for_status()
+                before = self.now_playing.get("state")
                 self.now_playing = parse_timeline(r.text, self.base_url)
                 self.reachable = True
+                if self.now_playing.get("state") == "playing" and before not in ("playing", "unknown") and self.on_started:
+                    try:
+                        await self.on_started(self)
+                    except Exception:
+                        log.exception("on_started failed")
             except (httpx.HTTPError, ET.ParseError) as e:
                 if self.reachable:
                     log.warning("plexamp %s unreachable: %s", self.name, e)
