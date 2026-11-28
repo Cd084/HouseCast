@@ -1,0 +1,20 @@
+# secrets
+server/.env
+android/key.properties
+*.jks
+*.keystore
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+*.iml
+.kotlin/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+*.db

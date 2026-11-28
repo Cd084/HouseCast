@@ -1,0 +1,441 @@
+"""HouseCast admin server.
+
+- Web UI to approve, name, group, and tune nodes, with now-playing and transport controls.
+- Node API: Android nodes register, heartbeat (status in, commands out), and
+  report Bluetooth/aux latency calibrations.
+- Keeps snapserver in line with our DB: unapproved clients stay muted, names
+  match, and each node's latency follows its current output route.
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import os
+import secrets
+import socket
+import time
+from pathlib import Path
+from typing import Any
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import FileResponse
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from .db import NodeDB
+from .plexamp import PlexampLink
+from .snapcast import SnapcastClient, SnapcastError
+
+logging.basicConfig(level=os.environ.get("HC_LOG_LEVEL", "INFO"), format="%(asctime)s %(name)s %(levelname)s %(message)s")
+log = logging.getLogger("housecast")
+
+# ---------------------------------------------------------------- config
+
+SNAP_HOST = os.environ.get("HC_SNAPSERVER_HOST", "snapserver")
+SNAP_CONTROL_PORT = int(os.environ.get("HC_SNAPSERVER_CONTROL_PORT", "1705"))
+# What nodes connect to for audio. Must be reachable from the phones.
+SNAP_PUBLIC_HOST = os.environ.get("HC_SNAPSERVER_PUBLIC_HOST", SNAP_HOST)
+SNAP_STREAM_PORT = int(os.environ.get("HC_SNAPSERVER_STREAM_PORT", "1704"))
+# "Name=url,Name2=url2". Name should match the Snapcast stream name (the
+# ?name= in snapserver.conf) so now-playing is shown on the right zone.
+PLEXAMP = os.environ.get("HC_PLEXAMP", "Plexamp=http://plexamp:32500")
+PLEXAMP_TOKEN = os.environ.get("HC_PLEXAMP_TOKEN") or None
+DATA_DIR = Path(os.environ.get("HC_DATA", "/data"))
+ADMIN_USER = os.environ.get("HC_ADMIN_USER", "admin")
+ADMIN_PASSWORD = os.environ.get("HC_ADMIN_PASSWORD", "")
+NODE_TOKEN = os.environ.get("HC_NODE_TOKEN", "")
+AUTO_APPROVE = os.environ.get("HC_AUTO_APPROVE", "false").lower() in ("1", "true", "yes")
+ADVERTISE_HOST = os.environ.get("HC_ADVERTISE_HOST", "")
+PORT = int(os.environ.get("HC_PORT", "8080"))
+HEARTBEAT_SEC = 10
+OFFLINE_AFTER_SEC = 45
+
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+db = NodeDB(str(DATA_DIR / "housecast.db"))
+snap = SnapcastClient(SNAP_HOST, SNAP_CONTROL_PORT)
+players: dict[str, PlexampLink] = {}
+for part in filter(None, (p.strip() for p in PLEXAMP.split(","))):
+    name, _, url = part.partition("=")
+    players[name.strip()] = PlexampLink(name.strip(), url.strip(), PLEXAMP_TOKEN)
+
+# node id -> pending commands, delivered on the next heartbeat
+commands: dict[str, list[dict[str, Any]]] = {}
+
+# ---------------------------------------------------------------- auth
+
+basic = HTTPBasic(auto_error=False)
+
+
+def require_admin(creds: HTTPBasicCredentials | None = Depends(basic)) -> None:
+    if not ADMIN_PASSWORD:
+        return
+    ok = creds is not None and secrets.compare_digest(creds.username, ADMIN_USER) and secrets.compare_digest(
+        creds.password, ADMIN_PASSWORD
+    )
+    if not ok:
+        raise HTTPException(401, "auth required", headers={"WWW-Authenticate": 'Basic realm="HouseCast"'})
+
+
+def require_node(x_housecast_token: str = Header(default="")) -> None:
+    if NODE_TOKEN and not secrets.compare_digest(x_housecast_token, NODE_TOKEN):
+        raise HTTPException(403, "bad node token")
+
+
+# ---------------------------------------------------------------- reconciliation
+
+
+async def reconcile() -> None:
+    """Make snapserver match our DB. Runs on every snapserver change and heartbeat."""
+    if not snap.connected:
+        return
+    nodes = {n["id"]: n for n in db.all()}
+    for cid, c in snap.clients().items():
+        if not c.get("connected"):
+            continue
+        node = nodes.get(cid)
+        vol = c["config"]["volume"]
+        approved = node["approved"] if node else AUTO_APPROVE
+        try:
+            if not approved and not vol["muted"]:
+                log.info("muting unapproved client %s", cid)
+                await snap.mutate("Client.SetVolume", {"id": cid, "volume": {"muted": True, "percent": vol["percent"]}})
+            if node is None:
+                continue
+            if c["config"].get("name") != node["name"]:
+                await snap.mutate("Client.SetName", {"id": cid, "name": node["name"]})
+            route = node["status"].get("route")
+            if route:
+                want = int(node["latency"].get(route, 0))
+                if c["config"].get("latency", 0) != want:
+                    log.info("latency %s on %s -> %d ms", node["name"], route, want)
+                    await snap.mutate("Client.SetLatency", {"id": cid, "latency": want})
+        except SnapcastError as e:
+            log.warning("reconcile %s failed: %s", cid, e)
+
+
+snap.on_change(reconcile)
+
+
+# ---------------------------------------------------------------- app
+
+app = FastAPI(title="HouseCast")
+STATIC = Path(__file__).parent / "static"
+
+
+@app.on_event("startup")
+async def startup() -> None:
+    asyncio.create_task(snap.run())
+    for p in players.values():
+        asyncio.create_task(p.run())
+    if ADVERTISE_HOST:
+        asyncio.create_task(advertise())
+
+
+async def advertise() -> None:
+    """Announce _housecast._tcp so nodes can find the admin without typing a URL."""
+    try:
+        from zeroconf import ServiceInfo
+        from zeroconf.asyncio import AsyncZeroconf
+    except ImportError:
+        log.warning("zeroconf not installed; nodes must be pointed at the admin URL by hand")
+        return
+    info = ServiceInfo(
+        "_housecast._tcp.local.",
+        "HouseCast._housecast._tcp.local.",
+        addresses=[socket.inet_aton(ADVERTISE_HOST)],
+        port=PORT,
+        properties={"path": "/"},
+        server="housecast.local.",
+    )
+    zc = AsyncZeroconf(interfaces=[ADVERTISE_HOST])
+    await zc.async_register_service(info)
+    log.info("advertising _housecast._tcp on %s:%d", ADVERTISE_HOST, PORT)
+
+
+@app.get("/", dependencies=[Depends(require_admin)])
+async def index() -> FileResponse:
+    return FileResponse(STATIC / "index.html")
+
+
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+# ---------------------------------------------------------------- state view
+
+
+def build_state() -> dict[str, Any]:
+    now = time.time()
+    clients = snap.clients()
+    nodes_out = []
+    seen = set()
+    for n in db.all():
+        seen.add(n["id"])
+        nodes_out.append(_node_view(n, clients.get(n["id"]), now))
+    # Snapcast clients we don't know (e.g. Snapdroid, or a node that hasn't registered yet)
+    for cid, c in clients.items():
+        if cid not in seen:
+            nodes_out.append(_node_view(None, c, now))
+    streams = snap.streams()
+    return {
+        "snapserver": {"connected": snap.connected, "host": SNAP_PUBLIC_HOST},
+        "nodes": nodes_out,
+        "groups": [
+            {
+                "id": g["id"],
+                "name": g.get("name") or "",
+                "stream_id": g.get("stream_id"),
+                "muted": g.get("muted", False),
+                "clients": [c["id"] for c in g.get("clients", [])],
+            }
+            for g in snap.groups()
+        ],
+        "streams": [{"id": s["id"], "status": s.get("status")} for s in streams],
+        "players": {
+            name: {"reachable": p.reachable, **p.now_playing} for name, p in players.items()
+        },
+        "auto_approve": AUTO_APPROVE,
+    }
+
+
+def _node_view(n: dict[str, Any] | None, c: dict[str, Any] | None, now: float) -> dict[str, Any]:
+    v: dict[str, Any] = {
+        "id": (n or c)["id"],  # type: ignore[index]
+        "registered": n is not None,
+        "name": n["name"] if n else (c["config"].get("name") or c["host"].get("name") or c["id"]),
+        "approved": bool(n and n["approved"]),
+        "online": bool(n and n["last_seen"] and now - n["last_seen"] < OFFLINE_AFTER_SEC),
+        "last_seen": n["last_seen"] if n else None,
+        "info": n["info"] if n else {},
+        "status": n["status"] if n else {},
+        "latency_by_route": n["latency"] if n else {},
+        "snap": None,
+    }
+    if c:
+        v["snap"] = {
+            "connected": c.get("connected", False),
+            "volume": c["config"]["volume"]["percent"],
+            "muted": c["config"]["volume"]["muted"],
+            "latency": c["config"].get("latency", 0),
+            "group_id": c["group_id"],
+            "ip": c.get("host", {}).get("ip"),
+            "client": c.get("snapclient", {}).get("name"),
+        }
+    return v
+
+
+@app.get("/api/state", dependencies=[Depends(require_admin)])
+async def get_state() -> dict[str, Any]:
+    return build_state()
+
+
+# ---------------------------------------------------------------- admin actions
+
+
+class NodeEdit(BaseModel):
+    name: str | None = None
+    approved: bool | None = None
+    volume: int | None = Field(default=None, ge=0, le=100)
+    muted: bool | None = None
+    latency: int | None = Field(default=None, ge=-2000, le=2000)
+    group_id: str | None = None
+    new_group: bool = False
+
+
+@app.post("/api/nodes/{node_id}", dependencies=[Depends(require_admin)])
+async def edit_node(node_id: str, body: NodeEdit) -> dict[str, Any]:
+    node = db.get(node_id)
+    clients = snap.clients()
+    c = clients.get(node_id)
+    if node is None and body.approved:
+        # Approving a plain Snapcast client (e.g. Snapdroid): adopt it.
+        name = (c and (c["config"].get("name") or c["host"].get("name"))) or node_id
+        node = db.upsert_registration(node_id, name, {"adopted": True}, auto_approve=True)
+    try:
+        if node is not None:
+            fields: dict[str, Any] = {}
+            if body.name is not None and body.name.strip():
+                fields["name"] = body.name.strip()
+            if body.approved is not None:
+                fields["approved"] = body.approved
+            if body.latency is not None:
+                route = node["status"].get("route", "default")
+                fields["latency"] = {**node["latency"], route: body.latency}
+            db.update(node_id, **fields)
+        if c:
+            vol = c["config"]["volume"]
+            muted = vol["muted"]
+            if body.approved is True:
+                muted = False
+            elif body.approved is False:
+                muted = True
+            if body.muted is not None:
+                muted = body.muted
+            percent = body.volume if body.volume is not None else vol["percent"]
+            if (muted, percent) != (vol["muted"], vol["percent"]):
+                await snap.mutate("Client.SetVolume", {"id": node_id, "volume": {"muted": muted, "percent": percent}})
+            if body.latency is not None and node is None:
+                await snap.mutate("Client.SetLatency", {"id": node_id, "latency": body.latency})
+            if body.group_id and body.group_id != c["group_id"]:
+                target = next((g for g in snap.groups() if g["id"] == body.group_id), None)
+                if target is None:
+                    raise HTTPException(404, "no such group")
+                members = [m["id"] for m in target["clients"]] + [node_id]
+                await snap.mutate("Group.SetClients", {"id": body.group_id, "clients": members})
+            elif body.new_group:
+                # Removing a client from its group makes snapserver put it in a new group of its own.
+                current = next(g for g in snap.groups() if g["id"] == c["group_id"])
+                rest = [m["id"] for m in current["clients"] if m["id"] != node_id]
+                if rest:
+                    await snap.mutate("Group.SetClients", {"id": current["id"], "clients": rest})
+    except SnapcastError as e:
+        raise HTTPException(502, f"snapserver: {e}")
+    if snap.connected:
+        await snap.refresh()
+    return build_state()
+
+
+@app.delete("/api/nodes/{node_id}", dependencies=[Depends(require_admin)])
+async def delete_node(node_id: str) -> dict[str, Any]:
+    db.delete(node_id)
+    commands.pop(node_id, None)
+    c = snap.clients().get(node_id)
+    if c and not c.get("connected"):
+        with contextlib.suppress(SnapcastError):
+            await snap.mutate("Server.DeleteClient", {"id": node_id})
+    return build_state()
+
+
+class NodeCommand(BaseModel):
+    cmd: str  # calibrate | identify | reconnect | bt_connect | restart
+
+
+@app.post("/api/nodes/{node_id}/command", dependencies=[Depends(require_admin)])
+async def queue_command(node_id: str, body: NodeCommand) -> dict[str, str]:
+    if body.cmd not in {"calibrate", "identify", "reconnect", "bt_connect", "restart"}:
+        raise HTTPException(400, "unknown command")
+    if db.get(node_id) is None:
+        raise HTTPException(404, "not a HouseCast node")
+    commands.setdefault(node_id, []).append({"cmd": body.cmd, "at": time.time()})
+    return {"queued": body.cmd}
+
+
+class GroupEdit(BaseModel):
+    name: str | None = None
+    stream_id: str | None = None
+    muted: bool | None = None
+
+
+@app.post("/api/groups/{group_id}", dependencies=[Depends(require_admin)])
+async def edit_group(group_id: str, body: GroupEdit) -> dict[str, Any]:
+    try:
+        if body.name is not None:
+            await snap.mutate("Group.SetName", {"id": group_id, "name": body.name})
+        if body.stream_id is not None:
+            await snap.mutate("Group.SetStream", {"id": group_id, "stream_id": body.stream_id})
+        if body.muted is not None:
+            await snap.mutate("Group.SetMute", {"id": group_id, "mute": body.muted})
+        await snap.refresh()
+    except SnapcastError as e:
+        raise HTTPException(502, f"snapserver: {e}")
+    return build_state()
+
+
+@app.post("/api/players/{name}/{action}", dependencies=[Depends(require_admin)])
+async def player_action(name: str, action: str) -> dict[str, str]:
+    p = players.get(name)
+    if p is None:
+        raise HTTPException(404, "no such player")
+    try:
+        await p.command(action)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # httpx errors
+        raise HTTPException(502, f"plexamp: {e}")
+    return {"ok": action}
+
+
+# ---------------------------------------------------------------- node API
+
+
+class Registration(BaseModel):
+    id: str = Field(min_length=4, max_length=64)
+    name: str = Field(min_length=1, max_length=64)
+    info: dict[str, Any] = {}
+
+
+@app.post("/api/node/register", dependencies=[Depends(require_node)])
+async def node_register(reg: Registration) -> dict[str, Any]:
+    node = db.upsert_registration(reg.id, reg.name, reg.info, AUTO_APPROVE)
+    log.info("node registered: %s (%s) approved=%s", node["name"], reg.id, node["approved"])
+    return _node_config(node)
+
+
+class Heartbeat(BaseModel):
+    route: str | None = None  # e.g. "speaker", "wired", "usb", "bt:AA:BB:CC:DD:EE:FF"
+    route_name: str | None = None
+    playing: bool | None = None
+    snap_connected: bool | None = None
+    sync_error_ms: float | None = None
+    clock_offset_ms: float | None = None
+    buffer_ms: float | None = None
+    underruns: int | None = None
+    battery: int | None = None
+    charging: bool | None = None
+    wifi_rssi: int | None = None
+    app_version: str | None = None
+
+
+@app.post("/api/node/{node_id}/heartbeat", dependencies=[Depends(require_node)])
+async def node_heartbeat(node_id: str, hb: Heartbeat) -> dict[str, Any]:
+    node = db.get(node_id)
+    if node is None:
+        raise HTTPException(404, "register first")
+    status = {k: v for k, v in hb.model_dump().items() if v is not None}
+    route_changed = status.get("route") != node["status"].get("route")
+    db.update(node_id, last_seen=time.time(), status=status)
+    if route_changed:
+        await reconcile()
+    out = _node_config(db.get(node_id))  # type: ignore[arg-type]
+    out["commands"] = commands.pop(node_id, [])
+    return out
+
+
+class Calibration(BaseModel):
+    route: str
+    latency_ms: int = Field(ge=-2000, le=2000)
+    samples: list[float] = []
+
+
+@app.post("/api/node/{node_id}/calibration", dependencies=[Depends(require_node)])
+async def node_calibration(node_id: str, cal: Calibration) -> dict[str, Any]:
+    node = db.get(node_id)
+    if node is None:
+        raise HTTPException(404, "register first")
+    db.update(node_id, latency={**node["latency"], cal.route: cal.latency_ms})
+    log.info("calibration %s %s = %d ms (samples %s)", node["name"], cal.route, cal.latency_ms, cal.samples)
+    await reconcile()
+    return {"ok": True}
+
+
+def _node_config(node: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "name": node["name"],
+        "approved": node["approved"],
+        "snapserver": {"host": SNAP_PUBLIC_HOST, "port": SNAP_STREAM_PORT},
+        "heartbeat_sec": HEARTBEAT_SEC,
+        "latency_by_route": node["latency"],
+    }
+
+
+@app.get("/api/health")
+async def health() -> dict[str, Any]:
+    return {"ok": True, "snapserver": snap.connected, "players": {n: p.reachable for n, p in players.items()}}
+
+
+@app.exception_handler(SnapcastError)
+async def snap_error(_: Request, exc: SnapcastError):
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse({"detail": f"snapserver: {exc}"}, status_code=502)

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HouseCast</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>HouseCast</h1>
+  <span id="conn" class="pill">connecting…</span>
+</header>
+
+<section id="players"></section>
+
+<section>
+  <h2>Pending approval</h2>
+  <p class="hint">New nodes are muted until you approve them.</p>
+  <div id="pending" class="cards"></div>
+</section>
+
+<section>
+  <h2>Zones</h2>
+  <p class="hint">Every node in a zone plays the zone's stream in sync. Use "Move to" on a node to change its zone; "New zone" splits it out.</p>
+  <div id="zones"></div>
+</section>
+
+<template id="node-tpl">
+  <div class="node card">
+    <div class="row">
+      <span class="dot"></span>
+      <input class="name" maxlength="64" aria-label="Node name">
+      <span class="meta"></span>
+    </div>
+    <div class="row">
+      <button class="mute"></button>
+      <input class="vol" type="range" min="0" max="100" aria-label="Volume">
+      <span class="volv"></span>
+    </div>
+    <div class="row small">
+      <label>Delay offset <input class="lat" type="number" min="-2000" max="2000" step="5"> ms</label>
+      <span class="route"></span>
+    </div>
+    <div class="row small sync"></div>
+    <div class="row actions">
+      <select class="move"><option value="">Move to…</option></select>
+      <button class="calibrate" title="Plays a chirp on the node and listens with its mic to measure output delay">Calibrate</button>
+      <button class="identify" title="Plays a short tone on just this node">Identify</button>
+      <button class="approve"></button>
+      <button class="forget danger">Forget</button>
+    </div>
+  </div>
+</template>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

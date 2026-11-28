@@ -1,0 +1,79 @@
+# HouseCast server stack.
+#
+# All three containers sit on the LAN with their own IPs, because:
+#  - phones connect straight to snapserver (1704) and the admin (8080)
+#  - Plexamp must be discoverable on the LAN (GDM) and reach Plex
+# On stardestroyer that means the external macvlan network "lan-vlan1" with
+# static IPs (see .env). On a simpler host you can swap this for host
+# networking.
+
+services:
+  snapserver:
+    build: ./snapserver
+    image: housecast-snapserver:1
+    container_name: housecast-snapserver
+    restart: unless-stopped
+    volumes:
+      - snapfifo:/snapfifo
+      - snapdata:/var/lib/snapserver
+    networks:
+      lan:
+        ipv4_address: ${HC_SNAPSERVER_IP}
+      internal: {}
+
+  plexamp:
+    build:
+      context: ./plexamp
+      args:
+        PLEXAMP_VERSION: ${PLEXAMP_VERSION:-latest}
+    image: housecast-plexamp:1
+    container_name: housecast-plexamp
+    hostname: housecast-plexamp
+    restart: unless-stopped
+    depends_on: [snapserver]
+    environment:
+      # Only needed for the very first start; get one at https://plex.tv/claim (valid 4 min).
+      PLEXAMP_CLAIM_TOKEN: ${PLEXAMP_CLAIM_TOKEN:-}
+      PLEXAMP_PLAYER_NAME: ${PLEXAMP_PLAYER_NAME:-HouseCast}
+      TZ: ${TZ:-America/Toronto}
+    volumes:
+      - snapfifo:/snapfifo
+      - plexamp:/root/.local/share/Plexamp
+    networks:
+      lan:
+        ipv4_address: ${HC_PLEXAMP_IP}
+      internal: {}
+
+  admin:
+    build: ./admin
+    image: housecast-admin:1
+    container_name: housecast-admin
+    restart: unless-stopped
+    depends_on: [snapserver]
+    environment:
+      HC_SNAPSERVER_HOST: snapserver
+      HC_SNAPSERVER_PUBLIC_HOST: ${HC_SNAPSERVER_IP}
+      HC_PLEXAMP: Plexamp=http://plexamp:32500
+      HC_ADVERTISE_HOST: ${HC_ADMIN_IP}
+      HC_ADMIN_PASSWORD: ${HC_ADMIN_PASSWORD:-}
+      HC_NODE_TOKEN: ${HC_NODE_TOKEN:-}
+      HC_AUTO_APPROVE: ${HC_AUTO_APPROVE:-false}
+      TZ: ${TZ:-America/Toronto}
+    volumes:
+      - admindata:/data
+    networks:
+      lan:
+        ipv4_address: ${HC_ADMIN_IP}
+      internal: {}
+
+networks:
+  lan:
+    external: true
+    name: ${HC_LAN_NETWORK:-lan-vlan1}
+  internal: {}
+
+volumes:
+  snapfifo: {}
+  snapdata: {}
+  plexamp: {}
+  admindata: {}
