@@ -61,9 +61,12 @@ services:
     volumes:
       - snapfifo:/snapfifo
       - plexamp:/root/.local/share/Plexamp
+    # LAN only, with a dynamic IP from the network's pool. No internal bridge:
+    # Plexamp registers every interface address with plex.tv, and clients that
+    # pick an unreachable bridge address fail with "Couldn't start playback".
+    # The admin (also on the LAN network) still reaches it by name.
     networks:
-      lan: {}        # dynamic LAN IP from the network's pool
-      internal: {}   # so the admin can reach it as "plexamp"
+      lan: {}
 
 networks:
   lan:
