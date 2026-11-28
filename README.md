@@ -83,17 +83,19 @@ docker compose build
 3. `docker logs -f housecast-plexamp` should show Plexamp signing in, then
    exiting. The restart policy starts it again, now signed in.
 4. Remove the token from `.env`. The sign-in is kept in the `plexamp` volume.
-5. Open `http://<HC_PLEXAMP_IP>:32500`. Make sure the audio output is **default**
+5. Open `http://<plexamp container IP>:32500` (see `docker inspect housecast-plexamp`). Make sure the audio output is **default**
    (that's the ALSA device that feeds Snapcast) and pick your Plex library.
 
 Then **HouseCast** shows up as a cast target in Plexamp.
 
 ### Networking
 
-All three containers need to be reachable from the phones or the LAN, so
-`docker-compose.yml` gives each its own LAN IP on an external macvlan network
-(`HC_LAN_NETWORK`, default `lan-vlan1`). On a simple single-NIC host you can
-instead use `network_mode: host` for all three and drop the `networks:` blocks.
+Only **one fixed IP** is needed: `HC_SERVER_IP`. snapserver and the admin
+share it (the admin runs in snapserver's network namespace), because phones
+remember it. Plexamp takes a dynamic IP from the LAN network's pool; Plex
+finds it by discovery, so its address can change freely. The LAN network is an
+external macvlan network (`HC_LAN_NETWORK`, default `lan-vlan1`). On a simple
+single-NIC host you can use `network_mode: host` instead.
 
 | Service | Port | Used by |
 |---|---|---|
@@ -115,7 +117,7 @@ instead use `network_mode: host` for all three and drop the `networks:` blocks.
 1. Install the APK from `android/` (`./gradlew assembleRelease`, or the debug build).
 2. Open **HouseCast Node** and grant the microphone, Bluetooth and notification permissions.
 3. Name it ("Garage"). Leave the server blank to find it automatically, or
-   enter `http://<HC_ADMIN_IP>:8080`.
+   enter `http://<HC_SERVER_IP>:8080`.
 4. Pick the Bluetooth speaker to keep connected, if any, then tap **Save & restart node**.
 5. Tap **Allow running in background**.
 6. In the admin page, **Approve** the node and put it in a zone.
@@ -131,7 +133,7 @@ Tips for old phones:
 
 ## Admin
 
-`http://<HC_ADMIN_IP>:8080`
+`http://<HC_SERVER_IP>:8080`
 
 * **Now playing:** current track, with previous / play-pause / next.
 * **Pending approval:** new phones (and any other Snapcast client) are muted until approved.
