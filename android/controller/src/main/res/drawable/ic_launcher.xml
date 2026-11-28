@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Three speakers in a row on a dark tile: the remote, vs. the node's single speaker. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="48" android:viewportHeight="48">
+    <path android:fillColor="#1F1F1D" android:pathData="M8,0h32a8,8 0,0 1,8 8v32a8,8 0,0 1,-8 8h-32a8,8 0,0 1,-8 -8v-32a8,8 0,0 1,8 -8z" />
+    <path android:fillColor="#E08A4F" android:pathData="M6,16h10v16h-10z M19,12h10v24h-10z M32,16h10v16h-10z" />
+    <path android:fillColor="#1F1F1D" android:pathData="M11,27a3,3 0,1 0,0.01 0z M24,28a4,4 0,1 0,0.01 0z M37,27a3,3 0,1 0,0.01 0z" />
+</vector>

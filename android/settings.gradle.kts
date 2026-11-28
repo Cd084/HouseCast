@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "HouseCastNode"
 include(":app")
+include(":controller")

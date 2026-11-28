@@ -143,6 +143,26 @@ Tips for old phones:
   - current output, live sync error, buffer, underruns, battery, Wi-Fi signal
   - **Calibrate**, **Identify** (beeps on that phone only), **Move to** zone, **Forget**
 
+## HouseCast Remote (Android admin app)
+
+`android/controller` is a separate app for your own phone (Android 8+). It
+does everything the web admin does, from your pocket:
+
+* now playing with album art and previous / play-pause / next
+* approve, rename, revoke and forget nodes
+* per-node volume, mute and delay offset (±1 / ±10 ms steps)
+* zones: rename, mute, pick the stream, move nodes between zones or split them out
+* Calibrate, Identify and Reconnect Bluetooth on any node
+* live stats per node: output, sync error, buffer, battery, Wi-Fi
+
+On first start, tap **Find automatically** (mDNS) or enter `http://<HC_SERVER_IP>:8080`.
+If `HC_ADMIN_PASSWORD` is set, also enter user `admin` and that password.
+It polls the server every 2 s while it's on screen and nothing when it's in the background.
+
+```sh
+cd android && ./gradlew :controller:assembleRelease   # or :controller:assembleDebug
+```
+
 ## Repo layout
 
 ```
@@ -151,6 +171,7 @@ server/
   plexamp/      Plexamp headless image; ALSA → Snapcast FIFO
   snapserver/   Debian's snapserver + config (pcm, 1000 ms buffer)
   admin/        FastAPI admin + node API + web UI
+android/controller/  HouseCast Remote: admin app (Compose, minSdk 26)
 android/        HouseCast Node (Kotlin, no AndroidX, minSdk 21)
   …/snap/SyncEngine.kt    the sync/drift-correction logic (pure, unit-tested)
   …/snap/SyncPlayer.kt    AudioTrack driver + presentation timestamps
