@@ -88,6 +88,21 @@ docker compose build
 
 Then **HouseCast** shows up as a cast target in Plexamp.
 
+### More than one Plex account (Plex Home members, friends)
+
+Plex only shows a cast target to the account that owns it, so HouseCast runs
+**one Plexamp per account**: `plexamp` and `plexamp-2` in the compose file.
+Add more by copying the `plexamp-2` block. Each one writes its own Snapcast
+stream (`HC_STREAMS`, e.g. `cd084=plexamp,1Family=plexamp-2`). A Snapcast
+**meta stream called `HouseCast`** plays whichever of them is active, and
+every zone listens to it, so the whole house plays whatever was cast, from
+whichever account. When a second account starts playing, the admin pauses the
+first one ("last play wins").
+
+Claim each instance with a token generated **while signed in as that account**
+(`PLEXAMP_CLAIM_TOKEN`, `PLEXAMP2_CLAIM_TOKEN`, ...). In the admin, a zone can
+be pinned to one account's stream instead of `HouseCast`.
+
 ### Networking
 
 Only **one fixed IP** is needed: `HC_SERVER_IP`. snapserver and the admin
