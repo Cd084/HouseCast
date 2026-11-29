@@ -1,10 +1,12 @@
 #!/bin/sh
 set -eu
 
-# HC_STREAMS = "Name=fifo,Name2=fifo2"  (fifo is a file name in /snapfifo)
-# e.g. "cd084=plexamp,1Family=plexamp-family"
-STREAMS=${HC_STREAMS:-Plexamp=plexamp}
-META=${HC_META_STREAM:-HouseCast}
+# HC_STREAMS = "Name=fifo,Name2=fifo2"  (fifo is a file name in /snapfifo).
+# Default: the built-in HouseCast player. Extra sources (e.g. a Spotify
+# connect or AirPlay receiver writing its own FIFO) can be added here.
+STREAMS=${HC_STREAMS:-HouseCast=housecast}
+# Optional meta stream that plays the first active source, e.g. "All".
+META=${HC_META_STREAM:-}
 FMT=sampleformat=48000:16:2
 
 sources=""
@@ -19,9 +21,10 @@ for entry in $STREAMS; do
     names="${names}/${name}"
 done
 IFS=$OLDIFS
-# The meta stream plays the first active source in the list.
-sources="${sources}source = meta://${names}?name=${META}
+if [ -n "$META" ]; then
+    sources="${sources}source = meta://${names}?name=${META}
 "
+fi
 
 awk -v src="$sources" '{ if ($0 == "@SOURCES@") printf "%s", src; else print }' \
     /etc/snapserver.conf.in > /etc/snapserver.conf

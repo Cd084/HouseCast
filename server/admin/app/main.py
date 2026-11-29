@@ -25,7 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .db import NodeDB
-from .plexamp import PlexampLink
+from .plexplayer import HouseCastPlayer, Registrar, companion_app
 from .snapcast import SnapcastClient, SnapcastError
 
 logging.basicConfig(level=os.environ.get("HC_LOG_LEVEL", "INFO"), format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -38,13 +38,18 @@ SNAP_CONTROL_PORT = int(os.environ.get("HC_SNAPSERVER_CONTROL_PORT", "1705"))
 # What nodes connect to for audio. Must be reachable from the phones.
 SNAP_PUBLIC_HOST = os.environ.get("HC_SNAPSERVER_PUBLIC_HOST", SNAP_HOST)
 SNAP_STREAM_PORT = int(os.environ.get("HC_SNAPSERVER_STREAM_PORT", "1704"))
-# "Name=url,Name2=url2". Name should match the Snapcast stream name (the
-# ?name= in snapserver.conf) so now-playing is shown on the right zone.
-PLEXAMP = os.environ.get("HC_PLEXAMP", "Plexamp=http://plexamp:32500")
-# Zones play this stream unless pinned to another one in the UI. Normally the
-# Snapcast meta stream that follows whichever Plexamp (Plex account) is active.
+# Zones play this Snapcast stream unless pinned to another one in the UI.
 DEFAULT_STREAM = os.environ.get("HC_DEFAULT_STREAM", "HouseCast")
-PLEXAMP_TOKEN = os.environ.get("HC_PLEXAMP_TOKEN") or None
+# The built-in Plex player: shows up as a cast target for every Plex Home user.
+PLAYER_NAME = os.environ.get("HC_PLAYER_NAME", "HouseCast")
+PLAYER_FIFO = os.environ.get("HC_PLAYER_FIFO", "/snapfifo/housecast")
+PLEX_TOKEN = os.environ.get("HC_PLEX_TOKEN", "")  # Plex Home admin's token
+PLEX_USERS = {u.strip() for u in os.environ.get("HC_PLEX_USERS", "").split(",") if u.strip()} or None
+PLEX_PINS = dict(
+    p.strip().split("=", 1) for p in os.environ.get("HC_PLEX_PINS", "").split(",") if "=" in p
+)
+PLAYER_BASE_PORT = int(os.environ.get("HC_PLAYER_BASE_PORT", "32500"))
+PLAYER_PORTS = list(range(PLAYER_BASE_PORT, PLAYER_BASE_PORT + int(os.environ.get("HC_PLAYER_PORTS", "8"))))
 DATA_DIR = Path(os.environ.get("HC_DATA", "/data"))
 ADMIN_USER = os.environ.get("HC_ADMIN_USER", "admin")
 ADMIN_PASSWORD = os.environ.get("HC_ADMIN_PASSWORD", "")
@@ -58,29 +63,14 @@ OFFLINE_AFTER_SEC = 45
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 db = NodeDB(str(DATA_DIR / "housecast.db"))
 snap = SnapcastClient(SNAP_HOST, SNAP_CONTROL_PORT)
-players: dict[str, PlexampLink] = {}
-for part in filter(None, (p.strip() for p in PLEXAMP.split(","))):
-    name, _, url = part.partition("=")
-    players[name.strip()] = PlexampLink(name.strip(), url.strip(), PLEXAMP_TOKEN)
+player = HouseCastPlayer(PLAYER_FIFO, PLAYER_NAME)
+registrar = Registrar(
+    PLEX_TOKEN, ADVERTISE_HOST or SNAP_PUBLIC_HOST, PLAYER_PORTS, PLAYER_NAME,
+    db.kv_get, db.kv_set, PLEX_USERS, PLEX_PINS,
+)
 
 # node id -> pending commands, delivered on the next heartbeat
 commands: dict[str, list[dict[str, Any]]] = {}
-
-
-async def pause_others(started: PlexampLink) -> None:
-    """Last one to press play wins: one Plexamp per Plex account all feed the
-    same speakers, so starting one pauses whichever other one was playing."""
-    for p in players.values():
-        if p is not started and p.now_playing.get("state") == "playing":
-            log.info("%s started; pausing %s", started.name, p.name)
-            try:
-                await p.command("pause")
-            except Exception as e:
-                log.warning("couldn't pause %s: %s", p.name, e)
-
-
-for _p in players.values():
-    _p.on_started = pause_others
 
 # ---------------------------------------------------------------- auth
 
@@ -156,8 +146,11 @@ STATIC = Path(__file__).parent / "static"
 @app.on_event("startup")
 async def startup() -> None:
     asyncio.create_task(snap.run())
-    for p in players.values():
-        asyncio.create_task(p.run())
+    asyncio.create_task(player.run())
+    if PLEX_TOKEN:
+        asyncio.create_task(registrar.run())
+    else:
+        log.warning("HC_PLEX_TOKEN not set: the HouseCast player won't be offered to anyone in Plex")
     if ADVERTISE_HOST:
         asyncio.create_task(advertise())
 
@@ -221,9 +214,8 @@ def build_state() -> dict[str, Any]:
             for g in snap.groups()
         ],
         "streams": [{"id": s["id"], "status": s.get("status")} for s in streams],
-        "players": {
-            name: {"reachable": p.reachable, **p.now_playing} for name, p in players.items()
-        },
+        "players": {PLAYER_NAME: {"reachable": True, **player.now_playing()}},
+        "plex_users": registrar.status,
         "auto_approve": AUTO_APPROVE,
         "default_stream": DEFAULT_STREAM,
     }
@@ -381,15 +373,14 @@ async def edit_group(group_id: str, body: GroupEdit) -> dict[str, Any]:
 
 @app.post("/api/players/{name}/{action}", dependencies=[Depends(require_admin)])
 async def player_action(name: str, action: str) -> dict[str, str]:
-    p = players.get(name)
-    if p is None:
+    if name != PLAYER_NAME:
         raise HTTPException(404, "no such player")
+    if action not in {"play", "pause", "skipNext", "skipPrevious", "stop"}:
+        raise HTTPException(400, f"unsupported action {action}")
     try:
-        await p.command(action)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    except Exception as e:  # httpx errors
-        raise HTTPException(502, f"plexamp: {e}")
+        await player.command(None, action, {})
+    except Exception as e:
+        raise HTTPException(502, f"player: {e}")
     return {"ok": action}
 
 
@@ -468,7 +459,7 @@ def _node_config(node: dict[str, Any]) -> dict[str, Any]:
 
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
-    return {"ok": True, "snapserver": snap.connected, "players": {n: p.reachable for n, p in players.items()}}
+    return {"ok": True, "snapserver": snap.connected, "player": player.state, "plex_users": registrar.status}
 
 
 @app.exception_handler(SnapcastError)
@@ -476,3 +467,35 @@ async def snap_error(_: Request, exc: SnapcastError):
     from fastapi.responses import JSONResponse
 
     return JSONResponse({"detail": f"snapserver: {exc}"}, status_code=502)
+
+
+# ---------------------------------------------------------------- serving
+# One process listens on the admin port and on the player ports; requests are
+# routed by the port they arrived on.
+
+_companion = companion_app(player, registrar.vp_for_port)
+
+
+async def asgi(scope, receive, send):  # type: ignore[no-untyped-def]
+    if scope["type"] == "http" and scope.get("server") and scope["server"][1] in PLAYER_PORTS:
+        await _companion(scope, receive, send)
+    else:
+        await app(scope, receive, send)
+
+
+def serve() -> None:
+    import uvicorn
+
+    socks = []
+    for port in [PORT, *PLAYER_PORTS]:
+        sk = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sk.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sk.bind(("0.0.0.0", port))
+        sk.listen(128)
+        socks.append(sk)
+    config = uvicorn.Config(asgi, log_level="info", access_log=False, timeout_keep_alive=30)
+    uvicorn.Server(config).run(sockets=socks)
+
+
+if __name__ == "__main__":
+    serve()
