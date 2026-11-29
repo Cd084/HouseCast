@@ -41,6 +41,7 @@ function setConn(ok, text) {
 
 function render(s) {
   state = s;
+  loadSwitches(s);
   setConn(s.snapserver.connected, s.snapserver.connected ? `snapserver ${s.snapserver.host}` : "snapserver disconnected");
   renderPlayers(s);
   const byId = Object.fromEntries(s.nodes.map((n) => [n.id, n]));
@@ -123,6 +124,23 @@ function renderPlayers(s) {
   );
 }
 
+// Home Assistant switches for the "Charger plug" picker; refreshed every 5 min.
+let haSwitches = [];
+let haLoaded = 0;
+async function loadSwitches(s) {
+  if (!s.charger?.enabled || Date.now() - haLoaded < 300000) return;
+  haLoaded = Date.now();
+  try {
+    const r = await fetch("/api/ha/switches");
+    if (r.ok) {
+      haSwitches = await r.json();
+      if (state) render(state);
+    }
+  } catch (e) {
+    /* HA unreachable: picker just shows the current plug */
+  }
+}
+
 function nodeCard(n, s) {
   const el = document.getElementById("node-tpl").content.firstElementChild.cloneNode(true);
   const $ = (sel) => el.querySelector(sel);
@@ -159,6 +177,21 @@ function nodeCard(n, s) {
   if (st.wifi_rssi != null) bits.push(`Wi-Fi ${st.wifi_rssi} dBm`);
   if (n.last_seen && !n.online) bits.push(`last seen ${new Date(n.last_seen * 1000).toLocaleString()}`);
   $(".sync").textContent = bits.join(" · ");
+
+  // Battery care: which Home Assistant plug this phone's charger is on.
+  if (s.charger && s.charger.enabled && n.registered) {
+    $(".charge").hidden = false;
+    const plug = $(".plug");
+    const cur = n.charge?.plug || "";
+    for (const sw of haSwitches) plug.add(new Option(sw.name, sw.entity_id));
+    if (cur && !haSwitches.some((sw) => sw.entity_id === cur)) plug.add(new Option(cur, cur));
+    plug.value = cur;
+    plug.onchange = () => editNode(n.id, { charge_plug: plug.value });
+    const c = n.charge;
+    $(".plugst").textContent = c
+      ? [`plug ${c.state ?? "?"}`, `keeps ${s.charger.low}–${s.charger.high}%`, c.last_action].filter(Boolean).join(" · ")
+      : "";
+  }
 
   const move = $(".move");
   s.groups.forEach((g, i) => {

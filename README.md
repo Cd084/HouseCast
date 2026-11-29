@@ -118,6 +118,8 @@ single-NIC host you can use `network_mode: host` instead.
 |---|---|
 | `HC_PLEX_TOKEN` | Plex Home admin token; registers the player for every Home user |
 | `HC_PLEX_USERS` / `HC_PLEX_PINS` | Limit to some Home users / PINs for protected users |
+| `HC_HA_URL` / `HC_HA_TOKEN` | Home Assistant for battery care (smart plugs) |
+| `HC_CHARGE_LOW` / `HC_CHARGE_HIGH` | Plug on / off thresholds, default 40 / 80 % |
 | `HC_ADMIN_PASSWORD` | Turns on basic auth (user `admin`) for the web UI |
 | `HC_NODE_TOKEN` | Nodes must send this token (set the same value in the app) |
 | `HC_AUTO_APPROVE` | `true` lets new nodes play immediately |
@@ -136,10 +138,27 @@ single-NIC host you can use `network_mode: host` instead.
 
 Tips for old phones:
 
-* Keep them on charge.
+* Keep them on charge, but not at 100% all the time (see Battery care).
 * Turn off "battery optimization" and any OEM "app killer" for HouseCast.
 * Use a wired connection to the amp where you can. Aux has no hidden delay;
   Bluetooth needs calibration.
+
+## Battery care (smart plugs)
+
+Phones that sit on a charger at 100% for years swell their batteries. If you
+use Home Assistant, put each phone's charger on a smart plug, set `HC_HA_URL`
+and `HC_HA_TOKEN` (a long-lived access token), and pick the plug on each node's
+card in the admin (**Charger plug**). The admin then:
+
+* turns the plug **off** when the phone reaches `HC_CHARGE_HIGH` (default 80%)
+* turns it back **on** at `HC_CHARGE_LOW` (default 40%)
+* turns it **on** if the phone stops reporting (offline, app killed), so a
+  phone never runs flat because HouseCast lost track of it
+* handles several phones sharing one plug: off only when all are full, on
+  when any is low
+
+Many phones also have a built-in limit (Samsung: Settings > Battery >
+Protect battery, 85%), which needs no plug.
 
 ## Admin
 

@@ -24,6 +24,7 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from .charger import Charger
 from .db import NodeDB
 from .plexplayer import HouseCastPlayer, Registrar, companion_app
 from .snapcast import SnapcastClient, SnapcastError
@@ -50,6 +51,11 @@ PLEX_PINS = dict(
 )
 PLAYER_BASE_PORT = int(os.environ.get("HC_PLAYER_BASE_PORT", "32500"))
 PLAYER_PORTS = list(range(PLAYER_BASE_PORT, PLAYER_BASE_PORT + int(os.environ.get("HC_PLAYER_PORTS", "8"))))
+# Battery care: Home Assistant smart plugs keep node phones between LOW and HIGH %.
+HA_URL = os.environ.get("HC_HA_URL", "")
+HA_TOKEN = os.environ.get("HC_HA_TOKEN", "")
+CHARGE_LOW = int(os.environ.get("HC_CHARGE_LOW", "40"))
+CHARGE_HIGH = int(os.environ.get("HC_CHARGE_HIGH", "80"))
 DATA_DIR = Path(os.environ.get("HC_DATA", "/data"))
 ADMIN_USER = os.environ.get("HC_ADMIN_USER", "admin")
 ADMIN_PASSWORD = os.environ.get("HC_ADMIN_PASSWORD", "")
@@ -68,6 +74,8 @@ registrar = Registrar(
     PLEX_TOKEN, ADVERTISE_HOST or SNAP_PUBLIC_HOST, PLAYER_PORTS, PLAYER_NAME,
     db.kv_get, db.kv_set, PLEX_USERS, PLEX_PINS,
 )
+
+charger = Charger(HA_URL, HA_TOKEN, CHARGE_LOW, CHARGE_HIGH, db.all, db.kv_get, db.kv_set)
 
 # node id -> pending commands, delivered on the next heartbeat
 commands: dict[str, list[dict[str, Any]]] = {}
@@ -147,6 +155,7 @@ STATIC = Path(__file__).parent / "static"
 async def startup() -> None:
     asyncio.create_task(snap.run())
     asyncio.create_task(player.run())
+    asyncio.create_task(charger.run())
     if PLEX_TOKEN:
         asyncio.create_task(registrar.run())
     else:
@@ -217,6 +226,7 @@ def build_state() -> dict[str, Any]:
         "players": {PLAYER_NAME: {"reachable": True, **player.now_playing()}},
         "plex_users": registrar.status,
         "auto_approve": AUTO_APPROVE,
+        "charger": {"enabled": charger.enabled, "low": CHARGE_LOW, "high": CHARGE_HIGH, "error": charger.error},
         "default_stream": DEFAULT_STREAM,
     }
 
@@ -233,6 +243,7 @@ def _node_view(n: dict[str, Any] | None, c: dict[str, Any] | None, now: float) -
         "status": n["status"] if n else {},
         "latency_by_route": n["latency"] if n else {},
         "snap": None,
+        "charge": charger.node_view((n or c)["id"]),  # type: ignore[index]
     }
     if c:
         v["snap"] = {
@@ -263,6 +274,7 @@ class NodeEdit(BaseModel):
     latency: int | None = Field(default=None, ge=-2000, le=2000)
     group_id: str | None = None
     new_group: bool = False
+    charge_plug: str | None = None  # HA switch entity; "" to clear
 
 
 @app.post("/api/nodes/{node_id}", dependencies=[Depends(require_admin)])
@@ -274,6 +286,11 @@ async def edit_node(node_id: str, body: NodeEdit) -> dict[str, Any]:
         # Approving a plain Snapcast client (e.g. Snapdroid): adopt it.
         name = (c and (c["config"].get("name") or c["host"].get("name"))) or node_id
         node = db.upsert_registration(node_id, name, {"adopted": True}, auto_approve=True)
+    if body.charge_plug is not None:
+        if body.charge_plug and not body.charge_plug.startswith("switch."):
+            raise HTTPException(400, "charge_plug must be a switch.* entity")
+        charger.set_plug(node_id, body.charge_plug or None)
+        asyncio.create_task(charger.tick())
     try:
         if node is not None:
             fields: dict[str, Any] = {}
@@ -369,6 +386,16 @@ async def edit_group(group_id: str, body: GroupEdit) -> dict[str, Any]:
     except SnapcastError as e:
         raise HTTPException(502, f"snapserver: {e}")
     return build_state()
+
+
+@app.get("/api/ha/switches", dependencies=[Depends(require_admin)])
+async def ha_switches() -> list[dict[str, str]]:
+    if not charger.enabled:
+        raise HTTPException(400, "Home Assistant not configured (HC_HA_URL / HC_HA_TOKEN)")
+    try:
+        return await charger.switches()
+    except Exception as e:
+        raise HTTPException(502, f"home assistant: {e}")
 
 
 @app.post("/api/players/{name}/{action}", dependencies=[Depends(require_admin)])

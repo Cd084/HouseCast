@@ -1,0 +1,150 @@
+"""Battery care for always-plugged-in node phones, via Home Assistant smart plugs.
+
+Each node can be assigned a HA switch (the plug its charger is on). Nodes
+report battery % in their heartbeat; we keep them between LOW and HIGH:
+
+  * plug OFF when every phone on it is at or above HIGH
+  * plug ON  when any phone on it is at or below LOW
+  * plug ON  when any phone on it is offline / not reporting (fail safe:
+    a phone must never run flat because HouseCast lost track of it)
+  * otherwise leave it alone (hysteresis)
+
+Several phones may share one plug.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from typing import Any, Callable
+
+import httpx
+
+log = logging.getLogger("housecast.charger")
+
+# Entities that are switches but obviously not mains plugs.
+_NOISE = ("_led", "_auto_off_enabled", "_auto_update_enabled", "_detect", "_motion", "_recordings",
+          "_snapshots", "_review_alerts", "_review_detections")
+
+
+class Charger:
+    def __init__(
+        self,
+        ha_url: str,
+        ha_token: str,
+        low: int,
+        high: int,
+        nodes: Callable[[], list[dict[str, Any]]],
+        kv_get: Callable[[str, Any], Any],
+        kv_set: Callable[[str, Any], None],
+        stale_after: float = 120.0,
+    ):
+        self.url = ha_url.rstrip("/")
+        self.enabled = bool(ha_url and ha_token)
+        self.low, self.high = low, high
+        self.nodes = nodes
+        self.kv_get, self.kv_set = kv_get, kv_set
+        self.stale_after = stale_after
+        self.http = httpx.AsyncClient(timeout=10.0, headers={"Authorization": f"Bearer {ha_token}"})
+        self.plug_state: dict[str, str] = {}  # entity -> on/off/unavailable
+        self.last_action: dict[str, str] = {}  # entity -> human-readable
+        self.error: str | None = None
+
+    # ---- mapping node -> plug entity
+
+    def plugs(self) -> dict[str, str]:
+        return dict(self.kv_get("charge_plugs", {}))
+
+    def set_plug(self, node_id: str, entity: str | None) -> None:
+        m = self.plugs()
+        if entity:
+            m[node_id] = entity
+        else:
+            m.pop(node_id, None)
+        self.kv_set("charge_plugs", m)
+
+    def node_view(self, node_id: str) -> dict[str, Any] | None:
+        ent = self.plugs().get(node_id)
+        if not ent:
+            return None
+        return {"plug": ent, "state": self.plug_state.get(ent), "last_action": self.last_action.get(ent)}
+
+    # ---- HA
+
+    async def switches(self) -> list[dict[str, str]]:
+        r = await self.http.get(f"{self.url}/api/states")
+        r.raise_for_status()
+        out = []
+        for s in r.json():
+            e = s["entity_id"]
+            if e.startswith("switch.") and not e.endswith(_NOISE):
+                out.append({"entity_id": e, "name": s["attributes"].get("friendly_name") or e, "state": s["state"]})
+        return sorted(out, key=lambda x: x["name"].lower())
+
+    async def _state(self, entity: str) -> str:
+        r = await self.http.get(f"{self.url}/api/states/{entity}")
+        r.raise_for_status()
+        return r.json().get("state", "unknown")
+
+    async def _turn(self, entity: str, on: bool) -> None:
+        r = await self.http.post(
+            f"{self.url}/api/services/switch/{'turn_on' if on else 'turn_off'}", json={"entity_id": entity}
+        )
+        r.raise_for_status()
+
+    # ---- control loop
+
+    def decide(self, members: list[dict[str, Any]], now: float) -> tuple[bool | None, str]:
+        """True = on, False = off, None = leave as is; plus the reason."""
+        levels = []
+        for n in members:
+            st = n.get("status") or {}
+            fresh = n.get("last_seen") and now - n["last_seen"] < self.stale_after
+            if not fresh or st.get("battery") is None:
+                return True, f"{n['name']} not reporting"
+            levels.append((n["name"], int(st["battery"])))
+        low = [f"{name} {b}%" for name, b in levels if b <= self.low]
+        if low:
+            return True, "low: " + ", ".join(low)
+        if all(b >= self.high for _, b in levels):
+            return False, "full: " + ", ".join(f"{name} {b}%" for name, b in levels)
+        return None, ""
+
+    async def tick(self) -> None:
+        mapping = self.plugs()
+        if not mapping:
+            return
+        by_id = {n["id"]: n for n in self.nodes()}
+        groups: dict[str, list[dict[str, Any]]] = {}
+        for node_id, ent in mapping.items():
+            if node_id in by_id:
+                groups.setdefault(ent, []).append(by_id[node_id])
+        now = time.time()
+        for ent, members in groups.items():
+            try:
+                cur = await self._state(ent)
+                self.plug_state[ent] = cur
+                want, why = self.decide(members, now)
+                if want is None or cur not in ("on", "off"):
+                    continue
+                if (cur == "on") != want:
+                    await self._turn(ent, want)
+                    self.plug_state[ent] = "on" if want else "off"
+                    msg = f"{time.strftime('%H:%M')} turned {'on' if want else 'off'} ({why})"
+                    self.last_action[ent] = msg
+                    log.info("charger %s %s", ent, msg)
+            except httpx.HTTPError as e:
+                self.plug_state[ent] = "error"
+                log.warning("charger %s: %s", ent, e)
+
+    async def run(self) -> None:
+        if not self.enabled:
+            return
+        while True:
+            try:
+                await self.tick()
+                self.error = None
+            except Exception as e:
+                self.error = str(e)
+                log.exception("charger tick failed")
+            await asyncio.sleep(30)
