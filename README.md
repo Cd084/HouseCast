@@ -79,9 +79,13 @@ so you deploy straight from this repo. Nothing to build.
 * Compose path `server/docker-compose.yml`
 * Environment variables: see `server/.env.example` (at least `HC_SERVER_IP`
   and `HC_PLEX_TOKEN`)
-* **GitOps updates** on, polling every 5 minutes, with **Re-pull image** and
-  **Force redeployment** enabled. Every push to `main` then rolls out by itself
-  once Actions has published the new images.
+* **GitOps updates** on, mechanism **Webhook**, with **Re-pull image** enabled.
+  Copy the webhook URL into the stack variable `HC_REDEPLOY_WEBHOOK`.
+  Every 5 minutes the HouseCast server asks GitHub for the newest successful
+  image build. If it's newer than what's running, the server calls the webhook
+  and Portainer pulls the new images and redeploys. This waits for the images
+  to finish building, so it never redeploys onto old images. Polling mode
+  works too, if your Portainer's polling is reliable (it isn't on every install).
 
 **Plain Docker Compose:**
 

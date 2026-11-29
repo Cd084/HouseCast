@@ -29,7 +29,7 @@ from .charger import Charger
 from .db import NodeDB
 from .plexplayer import HouseCastPlayer, Registrar, companion_app
 from .snapcast import SnapcastClient, SnapcastError
-from .updates import Updater
+from .updates import ServerRedeployer, Updater
 
 logging.basicConfig(level=os.environ.get("HC_LOG_LEVEL", "INFO"), format="%(asctime)s %(name)s %(levelname)s %(message)s")
 log = logging.getLogger("housecast")
@@ -70,6 +70,7 @@ OFFLINE_AFTER_SEC = 45
 
 UPDATE_REPO = os.environ.get("HC_UPDATE_REPO", "Cd084/HouseCast")
 SERVER_VERSION = os.environ.get("HC_VERSION", "dev")[:12]
+REDEPLOY_WEBHOOK = os.environ.get("HC_REDEPLOY_WEBHOOK", "")
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 db = NodeDB(str(DATA_DIR / "housecast.db"))
 snap = SnapcastClient(SNAP_HOST, SNAP_CONTROL_PORT)
@@ -82,6 +83,7 @@ registrar = Registrar(
 # APKs for the phones: downloaded from GitHub Releases by the updater (or copied in by hand).
 DOWNLOADS = DATA_DIR / "downloads"
 updater = Updater(UPDATE_REPO, DOWNLOADS, db.kv_get, db.kv_set)
+redeployer = ServerRedeployer(UPDATE_REPO, REDEPLOY_WEBHOOK, SERVER_VERSION)
 charger = Charger(HA_URL, HA_TOKEN, CHARGE_LOW, CHARGE_HIGH, db.all, db.kv_get, db.kv_set)
 
 # node id -> pending commands, delivered on the next heartbeat
@@ -165,6 +167,8 @@ async def startup() -> None:
     asyncio.create_task(charger.run())
     if UPDATE_REPO:
         asyncio.create_task(updater.run())
+    if UPDATE_REPO and REDEPLOY_WEBHOOK:
+        asyncio.create_task(redeployer.run())
     if PLEX_TOKEN:
         asyncio.create_task(registrar.run())
     else:
@@ -205,6 +209,11 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 # and APKs aren't secret.
 
 
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon() -> FileResponse:
+    return FileResponse(STATIC / "favicon.svg", media_type="image/svg+xml")
+
+
 @app.get("/apk")
 async def downloads_page():
     from fastapi.responses import HTMLResponse
@@ -218,7 +227,7 @@ async def downloads_page():
     ) or "<li>No APKs yet.</li>"
     return HTMLResponse(
         '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>HouseCast downloads</title><body style='font:18px sans-serif;padding:16px'>"
+        f"<title>HouseCast downloads</title><link rel=\"icon\" href=\"/static/favicon.svg\" type=\"image/svg+xml\"><body style='font:18px sans-serif;padding:16px'>"
         f"<h1>HouseCast</h1><ul style='line-height:2.2'>{items}</ul></body>"
     )
 
@@ -266,6 +275,7 @@ def build_state() -> dict[str, Any]:
         "auto_approve": AUTO_APPROVE,
         "server_version": SERVER_VERSION,
         "updates": updater.status(),
+        "server_updates": redeployer.status(),
         "charger": {"enabled": charger.enabled, "low": CHARGE_LOW, "high": CHARGE_HIGH, "error": charger.error},
         "default_stream": DEFAULT_STREAM,
     }

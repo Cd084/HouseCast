@@ -118,3 +118,66 @@ class Updater:
                 log.warning("update check failed: %s", e)
             self.checked = time.time()
             await asyncio.sleep(self.interval)
+
+
+class ServerRedeployer:
+    """Redeploys this server when GitHub has newer images, via a webhook.
+
+    Portainer's own git polling can't be relied on (and it can also redeploy
+    before Actions has finished pushing the new images). Instead we ask GitHub
+    for the newest *successful* server-images build on main; if its commit
+    isn't the one we're running, we POST the stack's redeploy webhook
+    (HC_REDEPLOY_WEBHOOK, e.g. a Portainer stack webhook), which pulls the
+    new images and recreates the containers, this one included.
+    """
+
+    WORKFLOW = "server-images.yml"
+    RETRY_S = 30 * 60  # don't re-fire for the same commit more often than this
+
+    def __init__(self, repo: str, webhook: str, running: str, interval_s: float = 300.0):
+        self.repo, self.webhook, self.running = repo, webhook, running
+        self.interval = interval_s
+        self.latest: str | None = None
+        self.error: str | None = None
+        self._fired: dict[str, float] = {}
+        self.http = httpx.AsyncClient(
+            timeout=httpx.Timeout(30.0, connect=10.0),
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "HouseCast-server"},
+        )
+        # Portainer usually has a self-signed certificate.
+        self.hook = httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=10.0), verify=False)
+
+    def status(self) -> dict[str, Any]:
+        return {"enabled": bool(self.webhook), "latest_build": self.latest, "error": self.error}
+
+    async def check(self) -> None:
+        r = await self.http.get(
+            f"https://api.github.com/repos/{self.repo}/actions/workflows/{self.WORKFLOW}/runs",
+            params={"branch": "main", "status": "success", "per_page": 1},
+        )
+        r.raise_for_status()
+        runs = r.json().get("workflow_runs") or []
+        if not runs:
+            return
+        sha = runs[0]["head_sha"][:12]
+        self.latest = sha
+        self.error = None
+        if sha == self.running or self.running == "dev":
+            return
+        if time.time() - self._fired.get(sha, 0) < self.RETRY_S:
+            return
+        self._fired[sha] = time.time()
+        log.info("server %s is behind build %s: redeploying", self.running, sha)
+        resp = await self.hook.post(self.webhook)
+        if resp.status_code >= 300:
+            raise RuntimeError(f"redeploy webhook returned {resp.status_code}")
+
+    async def run(self) -> None:
+        await asyncio.sleep(60)
+        while True:
+            try:
+                await self.check()
+            except Exception as e:
+                self.error = str(e)
+                log.warning("server update check failed: %s", e)
+            await asyncio.sleep(self.interval)

@@ -57,6 +57,9 @@ services:
       HC_CHARGE_LOW: ${HC_CHARGE_LOW:-40}
       HC_CHARGE_HIGH: ${HC_CHARGE_HIGH:-80}
       HC_UPDATE_REPO: ${HC_UPDATE_REPO:-Cd084/HouseCast}
+      # Optional: stack redeploy webhook (e.g. Portainer). When set, the server
+      # redeploys itself once GitHub has built newer images.
+      HC_REDEPLOY_WEBHOOK: ${HC_REDEPLOY_WEBHOOK:-}
       HC_ADMIN_PASSWORD: ${HC_ADMIN_PASSWORD:-}
       HC_NODE_TOKEN: ${HC_NODE_TOKEN:-}
       HC_AUTO_APPROVE: ${HC_AUTO_APPROVE:-false}
