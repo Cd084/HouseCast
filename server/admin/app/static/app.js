@@ -257,3 +257,41 @@ function esc(s) {
 }
 
 poll();
+
+// ---- backup / restore
+(() => {
+  const btn = document.getElementById("restore-btn");
+  const file = document.getElementById("restore-file");
+  const msg = document.getElementById("restore-msg");
+  if (!btn) return;
+  btn.onclick = () => file.click();
+  file.onchange = async () => {
+    const f = file.files[0];
+    file.value = "";
+    if (!f) return;
+    let data;
+    try {
+      data = JSON.parse(await f.text());
+    } catch {
+      alert("That file isn't a HouseCast backup (not JSON).");
+      return;
+    }
+    if (!data || !data.housecast_backup) {
+      alert("That file isn't a HouseCast backup.");
+      return;
+    }
+    const when = data.created ? new Date(data.created * 1000).toLocaleString() : "unknown date";
+    const count = (data.nodes || []).length;
+    if (!confirm(`Restore the backup from ${when} (${count} node${count === 1 ? "" : "s"})?
+
+This replaces all current nodes and settings.`)) return;
+    msg.textContent = "restoring…";
+    try {
+      const r = await api("/api/restore", { method: "POST", body: data });
+      msg.textContent = `restored ${r.nodes} node${r.nodes === 1 ? "" : "s"}, ${r.volumes} volume${r.volumes === 1 ? "" : "s"}`;
+      render(r.state);
+    } catch {
+      msg.textContent = "restore failed";
+    }
+  };
+})();

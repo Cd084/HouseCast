@@ -114,3 +114,53 @@ class NodeDB:
         with self._lock:
             self._conn.execute("DELETE FROM nodes WHERE id=?", (node_id,))
             self._conn.commit()
+
+    # ------------------------------------------------------------ backup
+
+    def export(self) -> dict[str, Any]:
+        """Everything we store, as plain JSON (for the admin's Backup button)."""
+        with self._lock:
+            nodes = [dict(r) for r in self._conn.execute("SELECT * FROM nodes ORDER BY name").fetchall()]
+            kv = {r[0]: json.loads(r[1]) for r in self._conn.execute("SELECT key, value FROM kv").fetchall()}
+        for n in nodes:
+            for k in ("info", "status", "latency"):
+                n[k] = json.loads(n[k] or "{}")
+            n["approved"] = bool(n["approved"])
+        return {"nodes": nodes, "kv": kv}
+
+    def restore(self, data: dict[str, Any], skip_kv: set[str] = frozenset()) -> int:
+        """Replaces all nodes and settings with a backup. All-or-nothing."""
+        nodes = data.get("nodes")
+        kv = data.get("kv")
+        if not isinstance(nodes, list) or not isinstance(kv, dict):
+            raise ValueError("not a HouseCast backup (missing nodes/kv)")
+        rows = []
+        for n in nodes:
+            if not isinstance(n, dict) or not n.get("id"):
+                raise ValueError("bad node entry in backup")
+            rows.append((
+                str(n["id"]), str(n.get("name") or n["id"]), int(bool(n.get("approved"))),
+                float(n.get("created") or time.time()), n.get("last_seen"),
+                json.dumps(n.get("info") or {}), json.dumps(n.get("status") or {}), json.dumps(n.get("latency") or {}),
+            ))
+        with self._lock:
+            try:
+                self._conn.execute("DELETE FROM nodes")
+                self._conn.executemany(
+                    "INSERT INTO nodes (id, name, approved, created, last_seen, info, status, latency) VALUES (?,?,?,?,?,?,?,?)",
+                    rows,
+                )
+                keep = list(skip_kv)
+                if keep:
+                    self._conn.execute(f"DELETE FROM kv WHERE key NOT IN ({','.join('?' * len(keep))})", keep)
+                else:
+                    self._conn.execute("DELETE FROM kv")
+                self._conn.executemany(
+                    "INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)",
+                    [(k, json.dumps(v)) for k, v in kv.items() if k not in skip_kv],
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+        return len(rows)

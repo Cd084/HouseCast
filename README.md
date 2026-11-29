@@ -197,6 +197,7 @@ Protect battery, 85%), which needs no plug.
   - delay offset
   - current output, live sync error, buffer, underruns, battery, Wi-Fi signal
   - **Calibrate**, **Identify** (beeps on that phone only), **Move to** zone, **Forget**
+* **Backup & restore:** **Download backup** saves one JSON file with every node (approval, name, delay calibrations, volume), charger plugs and zone settings. **Restore from file…** puts them all back, for example after rebuilding the server. Phones keep their node IDs, so they reconnect and are recognised. Before a restore, the current settings are saved to `before-restore.json` in the data volume, in case the wrong file was picked. Same thing from a script: `GET /api/backup` and `POST /api/restore` with the file as the body.
 
 ## HouseCast Remote (Android admin app)
 

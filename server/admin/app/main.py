@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import os
 import secrets
@@ -543,6 +544,77 @@ async def updates_check() -> dict[str, Any]:
     except Exception as e:
         raise HTTPException(502, f"update check failed: {e}")
     return build_state()
+
+
+# ---------------------------------------------------------------- backup / restore
+# One JSON file: our DB (nodes, approvals, names, delay calibrations, charger
+# plugs, zone pins) plus each node's Snapcast volume/mute. Restoring onto a
+# fresh install brings every phone back approved and configured; the phones
+# keep their node IDs, so they just reconnect.
+
+BACKUP_FORMAT = 1
+# Rebuilt automatically, and replacing them under a running server would only
+# confuse it (port map is live in the Plex registrar; release info comes from GitHub).
+BACKUP_SKIP_KV = {"player_ports", "latest_release"}
+
+
+@app.get("/api/backup", dependencies=[Depends(require_admin)])
+async def backup():
+    from fastapi.responses import JSONResponse
+
+    data = db.export()
+    for k in BACKUP_SKIP_KV:
+        data["kv"].pop(k, None)
+    volumes = {
+        cid: {"percent": c["config"]["volume"]["percent"], "muted": c["config"]["volume"]["muted"]}
+        for cid, c in snap.clients().items()
+    }
+    body = {
+        "housecast_backup": BACKUP_FORMAT,
+        "created": time.time(),
+        "server_version": SERVER_VERSION,
+        **data,
+        "snapcast": {"volumes": volumes},
+    }
+    stamp = time.strftime("%Y%m%d-%H%M")
+    return JSONResponse(body, headers={"Content-Disposition": f'attachment; filename="housecast-backup-{stamp}.json"'})
+
+
+@app.post("/api/restore", dependencies=[Depends(require_admin)])
+async def restore(request: Request) -> dict[str, Any]:
+    try:
+        data = await request.json()
+    except Exception:
+        raise HTTPException(400, "not a JSON file")
+    if not isinstance(data, dict) or "housecast_backup" not in data:
+        raise HTTPException(400, "not a HouseCast backup file")
+    if int(data["housecast_backup"]) > BACKUP_FORMAT:
+        raise HTTPException(400, "backup is from a newer HouseCast; update the server first")
+    # Keep a copy of what we're replacing, in case the wrong file was picked.
+    prev = {"housecast_backup": BACKUP_FORMAT, "created": time.time(), "server_version": SERVER_VERSION, **db.export()}
+    (DATA_DIR / "before-restore.json").write_text(json.dumps(prev, indent=1))
+    try:
+        n = db.restore(data, skip_kv=BACKUP_SKIP_KV)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    vols = (data.get("snapcast") or {}).get("volumes") or {}
+    applied = 0
+    if snap.connected:
+        present = snap.clients()
+        for cid, v in vols.items():
+            if cid not in present:
+                continue
+            try:
+                await snap.mutate(
+                    "Client.SetVolume",
+                    {"id": cid, "volume": {"percent": int(v.get("percent", 100)), "muted": bool(v.get("muted"))}},
+                )
+                applied += 1
+            except SnapcastError as e:
+                log.warning("restore volume %s: %s", cid, e)
+        await reconcile()
+    log.info("restored backup: %d nodes, %d volumes", n, applied)
+    return {"nodes": n, "volumes": applied, "state": build_state()}
 
 
 @app.get("/api/health")

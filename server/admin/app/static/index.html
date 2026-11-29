@@ -26,6 +26,17 @@
   <div id="zones"></div>
 </section>
 
+<section>
+  <h2>Backup &amp; restore</h2>
+  <p class="hint">The backup has every node (approval, name, delay calibrations, volume), charger plugs and zone settings. Restoring replaces all of them; phones reconnect on their own.</p>
+  <div class="row">
+    <a class="button" href="/api/backup" download>Download backup</a>
+    <button id="restore-btn">Restore from file…</button>
+    <input id="restore-file" type="file" accept=".json,application/json" hidden>
+    <span id="restore-msg" class="small"></span>
+  </div>
+</section>
+
 <template id="node-tpl">
   <div class="node card">
     <div class="row">
