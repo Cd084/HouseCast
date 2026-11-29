@@ -25,6 +25,7 @@ data class HcState(
     val groups: List<HcGroup>,
     val streams: List<HcStream>,
     val players: List<HcPlayer>,
+    val latestAppVersion: String? = null,
 )
 
 data class HcNode(
@@ -46,6 +47,8 @@ data class HcNode(
     val wifiRssi: Int?,
     val latencyByRoute: Map<String, Int>,
     val snap: HcSnap?,
+    val appVersion: String? = null,
+    val updateAvailable: Boolean = false,
 ) {
     val streaming get() = snap?.connected == true
 }
@@ -109,6 +112,7 @@ object StateParser {
                     durationMs = p.optLongOrNull("duration_ms"),
                 )
             }.toList(),
+            latestAppVersion = j.optJSONObject("updates")?.optStringOrNull("latest"),
         )
     }
 
@@ -146,6 +150,8 @@ object StateParser {
                     client = it.optStringOrNull("client"),
                 )
             },
+            appVersion = n.optStringOrNull("app_version"),
+            updateAvailable = n.optBoolean("update_available"),
         )
     }
 
@@ -169,6 +175,8 @@ class HouseCastApi(private val baseUrl: String, private val user: String, privat
     suspend fun command(id: String, cmd: String) = request("POST", "/api/nodes/${enc(id)}/command", JSONObject().put("cmd", cmd))
     suspend fun editGroup(id: String, body: JSONObject) = request("POST", "/api/groups/${enc(id)}", body)
     suspend fun player(name: String, action: String) = request("POST", "/api/players/${enc(name)}/$action")
+    suspend fun updates(): JSONObject = JSONObject(request("GET", "/api/updates"))
+    val base: String get() = baseUrl.trimEnd('/')
 
     private suspend fun request(method: String, path: String, body: JSONObject? = null): String = withContext(Dispatchers.IO) {
         val c = URL(baseUrl.trimEnd('/') + path).openConnection() as HttpURLConnection

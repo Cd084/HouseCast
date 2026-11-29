@@ -17,7 +17,7 @@ class Prefs(ctx: Context) {
         get() = sp.getString("node_name", null) ?: "${Build.MANUFACTURER} ${Build.MODEL}".trim()
         set(v) = sp.edit().putString("node_name", v).apply()
 
-    /** e.g. http://192.168.129.57:8080 — blank means discover via mDNS. */
+    /** e.g. http://192.168.1.50:8080 — blank means discover via mDNS. */
     var adminUrl: String
         get() = sp.getString("admin_url", "") ?: ""
         set(v) = sp.edit().putString("admin_url", v.trim().trimEnd('/')).apply()

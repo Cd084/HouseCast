@@ -8,16 +8,16 @@ import org.junit.Test
 /** Parses the JSON shape GET /api/state returns (captured from the admin server). */
 class StateParserTest {
     private val sample = """
-    {"snapserver":{"connected":true,"host":"192.168.129.60"},
+    {"snapserver":{"connected":true,"host":"192.168.1.60"},
      "nodes":[
       {"id":"hc-fakeA","registered":true,"name":"Garage Dewalt","approved":true,"online":true,"last_seen":1764358000.5,
        "info":{"model":"Google Pixel 3","android":"12"},
        "status":{"route":"bt:11:22","route_name":"DEWALT","sync_error_ms":0.21,"buffer_ms":980.4,"underruns":1,"battery":81,"charging":true,"wifi_rssi":-58},
        "latency_by_route":{"bt:11:22":185,"wired":0},
-       "snap":{"connected":true,"volume":42,"muted":false,"latency":185,"group_id":"g1","ip":"192.168.129.80","client":"HouseCast"}},
+       "snap":{"connected":true,"volume":42,"muted":false,"latency":185,"group_id":"g1","ip":"192.168.1.80","client":"HouseCast"}},
       {"id":"hc-fakeB","registered":false,"name":"fake","approved":false,"online":false,"last_seen":null,
        "info":{},"status":{},"latency_by_route":{},
-       "snap":{"connected":true,"volume":100,"muted":true,"latency":0,"group_id":"g2","ip":"192.168.129.81","client":"Snapdroid"}},
+       "snap":{"connected":true,"volume":100,"muted":true,"latency":0,"group_id":"g2","ip":"192.168.1.81","client":"Snapdroid"}},
       {"id":"hc-off","registered":true,"name":"Bedroom","approved":true,"online":false,"last_seen":1764000000,
        "info":{},"status":{},"latency_by_route":{},"snap":null}
      ],
@@ -56,7 +56,7 @@ class StateParserTest {
 
     @Test
     fun parsesLiveEmptyServer() {
-        val s = StateParser.parse("""{"snapserver":{"connected":true,"host":"192.168.129.60"},"nodes":[],"groups":[],"streams":[{"id":"Plexamp","status":"idle"}],"players":{"Plexamp":{"reachable":false,"state":"unknown"}},"auto_approve":false}""")
+        val s = StateParser.parse("""{"snapserver":{"connected":true,"host":"192.168.1.60"},"nodes":[],"groups":[],"streams":[{"id":"Plexamp","status":"idle"}],"players":{"Plexamp":{"reachable":false,"state":"unknown"}},"auto_approve":false}""")
         assertEquals(0, s.nodes.size)
         assertEquals("unknown", s.players.single().state)
         assertNull(s.players.single().title)

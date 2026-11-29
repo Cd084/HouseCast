@@ -32,6 +32,7 @@ import ca.housecast.node.NodeService
 import ca.housecast.node.NodeState
 import ca.housecast.node.Prefs
 import ca.housecast.node.Quiet
+import ca.housecast.node.AppUpdater
 
 /**
  * Setup and status screen. Plain Views (no AndroidX) so it runs on the
@@ -41,10 +42,14 @@ import ca.housecast.node.Quiet
 class MainActivity : Activity() {
     private lateinit var prefs: Prefs
     private lateinit var status: TextView
+    private lateinit var updateButton: Button
     private val ui = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
             status.text = statusText()
+            val o = AppUpdater.offer
+            updateButton.visibility = if (o != null) View.VISIBLE else View.GONE
+            if (o != null) updateButton.text = "Install update ${o.version} (you have ${BuildConfig.VERSION_NAME})"
             ui.postDelayed(this, 1000)
         }
     }
@@ -76,7 +81,7 @@ class MainActivity : Activity() {
         col.addView(name)
 
         col.addView(label("Server address (blank = find automatically)"))
-        val url = edit(prefs.adminUrl, "http://192.168.129.57:8080").apply { inputType = InputType.TYPE_TEXT_VARIATION_URI }
+        val url = edit(prefs.adminUrl, "http://192.168.1.50:8080").apply { inputType = InputType.TYPE_TEXT_VARIATION_URI }
         col.addView(url)
 
         col.addView(label("Node token (only if the server requires one)"))
@@ -122,6 +127,8 @@ class MainActivity : Activity() {
             if (prefs.enabled) ui.postDelayed({ NodeService.startForegroundCompat(this) }, 500)
             toast("Saved")
         })
+        updateButton = button("Install update") { installUpdate() }.apply { visibility = View.GONE }
+        col.addView(updateButton)
         col.addView(button("Calibrate delay (hold phone by the speaker)") {
             NodeService.startForegroundCompat(this, NodeService.ACTION_CALIBRATE)
         })
@@ -152,6 +159,19 @@ class MainActivity : Activity() {
 
         setContentView(ScrollView(this).apply { addView(col, MATCH_PARENT, WRAP_CONTENT) })
         if (prefs.enabled) NodeService.startForegroundCompat(this)
+        if (intent?.action == AppUpdater.ACTION_INSTALL) installUpdate()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == AppUpdater.ACTION_INSTALL) installUpdate()
+    }
+
+    private fun installUpdate() {
+        val url = NodeState.adminUrl.ifBlank { prefs.adminUrl }
+        if (url.isBlank()) return toast("Not connected to the HouseCast server yet")
+        if (AppUpdater.offer == null) return toast("No update available")
+        Thread { AppUpdater.install(this, url) }.start()
     }
 
     override fun onResume() {
@@ -188,6 +208,7 @@ class MainActivity : Activity() {
                 else -> NodeState.quiet + " (allow DND access)"
             }}")
             if (NodeState.bt.isNotBlank()) appendLine("BT:       ${NodeState.bt}")
+            if (AppUpdater.status.isNotBlank()) appendLine("Update:   ${AppUpdater.status}")
             if (NodeState.lastCalibration.isNotBlank()) append("Calib:    ${NodeState.lastCalibration}")
         }
     }

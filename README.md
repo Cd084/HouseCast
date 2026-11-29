@@ -70,11 +70,30 @@ Needs a Linux Docker host on the same LAN as the phones, and the **Plex token
 of your Plex Home admin** ([how to find it](https://support.plex.tv/articles/204059436)).
 No Plex Pass needed.
 
+The server images are built by GitHub Actions and published to GitHub
+Container Registry (`ghcr.io/cd084/housecast-admin`, `…/housecast-snapserver`),
+so you deploy straight from this repo. Nothing to build.
+
+**Portainer (recommended):** Stacks → Add stack → **Repository**
+* Repository URL `https://github.com/Cd084/HouseCast`, reference `refs/heads/main`
+* Compose path `server/docker-compose.yml`
+* Environment variables: see `server/.env.example` (at least `HC_SERVER_IP`
+  and `HC_PLEX_TOKEN`)
+* **GitOps updates** on, polling every 5 minutes, with **Re-pull image** and
+  **Force redeployment** enabled. Every push to `main` then rolls out by itself
+  once Actions has published the new images.
+
+**Plain Docker Compose:**
+
 ```sh
-cd server
+git clone https://github.com/Cd084/HouseCast && cd HouseCast/server
 cp .env.example .env      # set HC_SERVER_IP and HC_PLEX_TOKEN
-docker compose up -d --build
+docker compose pull && docker compose up -d
+# later, to update: git pull && docker compose pull && docker compose up -d
 ```
+
+To build the images yourself instead:
+`docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`.
 
 ### Who can cast: everyone in your Plex Home
 
@@ -89,8 +108,8 @@ whoever cast.
 * **Last cast wins:** whoever casts most recently takes over the speakers.
 * New Home users are picked up within an hour (registration refreshes hourly)
   or on restart.
-* `HC_PLEX_USERS=1Family,Amy` limits it to some users.
-* PIN-protected users need their PIN in `HC_PLEX_PINS=Amy=1234`.
+* `HC_PLEX_USERS=Kids,Alex` limits it to some users.
+* PIN-protected users need their PIN in `HC_PLEX_PINS=Alex=1234`.
 * Friends outside your Home can't be offered the player (Plex has no way to
   get their token without them signing in).
 * Up to 8 users by default (`HC_PLAYER_PORTS`).
@@ -102,7 +121,7 @@ The admin page shows which users the player is registered for.
 Only **one fixed IP** is needed: `HC_SERVER_IP`. snapserver and the admin
 share it (the admin runs in snapserver's network namespace), because phones
 and Plex remember it. The LAN network is an
-external macvlan network (`HC_LAN_NETWORK`, default `lan-vlan1`). On a simple
+external macvlan network (`HC_LAN_NETWORK`, default `lan`). On a simple
 single-NIC host you can use `network_mode: host` instead.
 
 | Service | Port | Used by |
@@ -126,8 +145,10 @@ single-NIC host you can use `network_mode: host` instead.
 
 ## Node setup (each phone)
 
-1. Install the APK: build it (`cd android && ./gradlew :app:assembleDebug`), copy it into the admin's
-   data volume under `downloads/`, then open `http://<HC_SERVER_IP>:8080/apk` on the phone.
+1. On the phone, open `http://<HC_SERVER_IP>:8080/apk` and install **housecast-node.apk**
+   (allow installs from the browser when Android asks). The server keeps the
+   latest release from GitHub there; it's also attached to each
+   [GitHub Release](https://github.com/Cd084/HouseCast/releases).
 2. Open **HouseCast Node** and grant the microphone, Bluetooth and notification permissions.
 3. Name it ("Garage"). Leave the server blank to find it automatically, or
    enter `http://<HC_SERVER_IP>:8080`.
@@ -193,18 +214,52 @@ On first start, tap **Find automatically** (mDNS) or enter `http://<HC_SERVER_IP
 If `HC_ADMIN_PASSWORD` is set, also enter user `admin` and that password.
 It polls the server every 2 s while it's on screen and nothing when it's in the background.
 
-```sh
-cd android && ./gradlew :controller:assembleRelease   # or :controller:assembleDebug
-```
+Install it from `http://<HC_SERVER_IP>:8080/apk` (housecast-remote.apk) or the
+GitHub Release.
+
+## Updates and releases
+
+* **Server:** every push to `main` that touches `server/` builds new images
+  (GitHub Actions → ghcr.io). Portainer's GitOps polling (or
+  `docker compose pull && up -d`) deploys them.
+* **Android apps:** pushing a version tag builds signed release APKs and
+  attaches them to a GitHub Release:
+
+  ```sh
+  git tag v0.3.0 && git push origin v0.3.0
+  ```
+
+  The HouseCast server checks the latest release every 6 hours (or **Check
+  now** at the bottom of the admin page) and keeps the APKs. Then:
+  - each **node** shows an "Update available" notification; tap it and
+    confirm Android's install screen. The admin lists every node's app version
+    and has an **Update** button that re-sends the prompt;
+  - **HouseCast Remote** shows an update banner.
+
+  Android only lets the user confirm installs, so someone has to tap
+  **Install** on each phone. Versions come from the tag: `vX.Y.Z` →
+  versionCode `X*10000 + Y*100 + Z`.
+* **Signing:** release APKs are signed in CI with the key in the repository
+  secrets `HC_KEYSTORE_B64` (base64 of the keystore) and
+  `HC_KEYSTORE_PASSWORD` (key alias `housecast`). Keep a backup of that
+  keystore: Android refuses updates signed with a different key (you'd have
+  to uninstall first). Local debug builds are signed differently and can't be
+  updated in place by release builds.
 
 ## Repo layout
 
 ```
+.github/workflows/
+  server-images.yml   server images → ghcr.io on every push to main
+  android.yml         tests + debug builds; vX.Y.Z tags → signed APKs on a GitHub Release
 server/
   docker-compose.yml, .env.example
+  docker-compose.build.yml   override to build the images locally
   snapserver/   Debian's snapserver + config (pcm, 1000 ms buffer)
   admin/        FastAPI admin + node API + web UI + built-in Plex player
-                (app/plexplayer.py: Plex Companion player, ffmpeg → FIFO)
+                (app/plexplayer.py: Plex Companion player, ffmpeg → FIFO;
+                 app/updates.py: mirrors the latest GitHub Release APKs;
+                 app/charger.py: Home Assistant smart-plug battery care)
 android/controller/  HouseCast Remote: admin app (Compose, minSdk 26)
 android/        HouseCast Node (Kotlin, no AndroidX, minSdk 21)
   …/snap/SyncEngine.kt    the sync/drift-correction logic (pure, unit-tested)

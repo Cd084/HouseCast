@@ -41,6 +41,11 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages = _messages.asSharedFlow()
 
+    /** A newer HouseCast Remote on the server, if any. */
+    private val _appUpdate = MutableStateFlow<SelfUpdater.Offer?>(null)
+    val appUpdate: StateFlow<SelfUpdater.Offer?> = _appUpdate.asStateFlow()
+    private var lastUpdateCheck = 0L
+
     private var api = makeApi(_settings.value)
     private var pollJob: Job? = null
 
@@ -66,6 +71,13 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         try {
             _state.value = api.state()
             _error.value = null
+            if (System.currentTimeMillis() - lastUpdateCheck > 3_600_000) {
+                lastUpdateCheck = System.currentTimeMillis()
+                runCatching { api.updates().optJSONObject("remote") }.getOrNull()?.let { o ->
+                    val offer = SelfUpdater.Offer(o.getString("version"), o.getInt("code"), o.getString("url"))
+                    _appUpdate.value = offer.takeIf { it.code > BuildConfig.VERSION_CODE }
+                }
+            }
         } catch (e: Exception) {
             _error.value = e.message ?: e.javaClass.simpleName
         }
@@ -84,6 +96,16 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun discover(): String? = discoverServer(getApplication())
+
+    fun installUpdate() {
+        val o = _appUpdate.value ?: return
+        val base = api.base
+        _messages.tryEmit("Downloading ${o.version}…")
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val err = SelfUpdater.install(getApplication(), base, o)
+            if (err != null) _messages.tryEmit("Update failed: $err")
+        }
+    }
 
     // ------------------------------------------------------------ actions
 

@@ -159,6 +159,7 @@ class AudioEngine:
 
     def _pump(self, gen: int, proc: subprocess.Popen, q: "queue.Queue[bytes | None]", err) -> None:  # type: ignore[no-untyped-def]
         failed = False
+        last_write = 0.0
         try:
             while True:
                 while self._paused.is_set() and gen == self._gen:
@@ -181,6 +182,7 @@ class AudioEngine:
                     return
                 if self.volume < 0.999:
                     data = audioop.mul(data, 2, self.volume)
+                tw = time.monotonic()
                 try:
                     os.write(self._open_fifo(), data)
                 except (BrokenPipeError, OSError) as e:
@@ -191,6 +193,11 @@ class AudioEngine:
                     self._fd = None
                     time.sleep(0.5)
                     continue
+                now = time.monotonic()
+                if last_write and now - last_write > 0.1:
+                    log.warning("pump gap %d ms (queue wait %d ms, write blocked %d ms, queued %d chunks)",
+                                (now - last_write) * 1000, waited * 1000, (now - tw) * 1000, q.qsize())
+                last_write = now
                 self.bytes_out += len(data)
             if gen != self._gen:
                 return

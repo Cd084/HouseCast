@@ -12,6 +12,13 @@ val keyProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
+// Version comes from the git tag in CI (vX.Y.Z); local builds are 0.0.0-dev.
+val hcVersionName: String = (project.findProperty("hcVersion") as String?)?.removePrefix("v") ?: "0.0.0-dev"
+val hcVersionCode: Int = hcVersionName.substringBefore("-").split(".").let { p ->
+    val n = p.map { it.toIntOrNull() ?: 0 } + listOf(0, 0, 0)
+    n[0] * 10000 + n[1] * 100 + n[2]
+}.coerceAtLeast(1)
+
 android {
     namespace = "ca.housecast.node"
     compileSdk = 37
@@ -26,8 +33,9 @@ android {
         // media-playback foreground service from BOOT_COMPLETED, and a node
         // must come back by itself after a power cut.
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.2.0"
+        // CI passes the release tag: -PhcVersion=0.3.0 -> versionName 0.3.0, versionCode 300.
+        versionCode = hcVersionCode
+        versionName = hcVersionName
     }
 
     signingConfigs {

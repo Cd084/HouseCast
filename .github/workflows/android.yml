@@ -1,0 +1,69 @@
+# Android apps.
+#  - Every push / PR touching android/: unit tests + debug build (sanity check).
+#  - A version tag (v1.2.3): signed release APKs attached to a GitHub Release.
+#    The HouseCast server watches the latest release and offers it to phones.
+name: Android
+
+on:
+  push:
+    branches: [main]
+    paths: ["android/**", ".github/workflows/android.yml"]
+    tags: ["v*"]
+  pull_request:
+    paths: ["android/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Accept SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Unit tests
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :controller:testDebugUnitTest
+
+      - name: Debug build
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        run: ./gradlew --no-daemon :app:assembleDebug :controller:assembleDebug
+
+      - name: Signing key
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          KEYSTORE_B64: ${{ secrets.HC_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.HC_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then echo "HC_KEYSTORE_B64 secret missing"; exit 1; fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=housecast\nkeyPassword=%s\n' \
+            "$RUNNER_TEMP/release.keystore" "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" > key.properties
+
+      - name: Release build
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          ./gradlew --no-daemon -PhcVersion=${GITHUB_REF_NAME} :app:assembleRelease :controller:assembleRelease
+          mkdir -p ../dist
+          cp app/build/outputs/apk/release/app-release.apk ../dist/housecast-node.apk
+          cp controller/build/outputs/apk/release/controller-release.apk ../dist/housecast-remote.apk
+          rm -f key.properties
+
+      - name: GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/housecast-node.apk dist/housecast-remote.apk \
+            --title "HouseCast $GITHUB_REF_NAME" --generate-notes

@@ -1,5 +1,11 @@
 # HouseCast server stack.
 #
+# Images are built by GitHub Actions (ghcr.io). Deploy straight from the repo
+# (Portainer: Stacks > Add stack > Repository, compose path
+# server/docker-compose.yml, auto-update on) or with
+#   docker compose pull && docker compose up -d
+# To build locally instead: docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+#
 #  - snapserver: Snapcast, streams audio to every node in sync.
 #  - admin: web UI/API for nodes AND the built-in Plex player. The player
 #    registers itself as "HouseCast" with plex.tv under every Plex Home user
@@ -9,28 +15,26 @@
 # Only ONE fixed LAN IP is needed (HC_SERVER_IP): snapserver and admin share it
 # (admin joins snapserver's network namespace), because phones and Plex
 # remember it: audio on :1704, admin on :8080, Plex player on :32500-32507.
-# On stardestroyer the LAN network is the external macvlan "lan-vlan1". On a
-# simpler host you can swap all of this for host networking.
+# HC_LAN_NETWORK is an existing external (e.g. macvlan) network on your LAN. On
+# a simple single-NIC host you can swap all of this for host networking.
 
 services:
   snapserver:
-    build: ./snapserver
-    image: housecast-snapserver:2
+    image: ghcr.io/cd084/housecast-snapserver:latest
     container_name: housecast-snapserver
     hostname: housecast
     restart: unless-stopped
     environment:
       HC_STREAMS: ${HC_STREAMS:-HouseCast=housecast}
     volumes:
-      - snapfifo:/snapfifo
+      - snapfifo-ram:/snapfifo
       - snapdata:/var/lib/snapserver
     networks:
       lan:
         ipv4_address: ${HC_SERVER_IP}
 
   admin:
-    build: ./admin
-    image: housecast-admin:11
+    image: ghcr.io/cd084/housecast-admin:latest
     container_name: housecast-admin
     restart: unless-stopped
     depends_on: [snapserver]
@@ -52,20 +56,29 @@ services:
       HC_HA_TOKEN: ${HC_HA_TOKEN:-}
       HC_CHARGE_LOW: ${HC_CHARGE_LOW:-40}
       HC_CHARGE_HIGH: ${HC_CHARGE_HIGH:-80}
+      HC_UPDATE_REPO: ${HC_UPDATE_REPO:-Cd084/HouseCast}
       HC_ADMIN_PASSWORD: ${HC_ADMIN_PASSWORD:-}
       HC_NODE_TOKEN: ${HC_NODE_TOKEN:-}
       HC_AUTO_APPROVE: ${HC_AUTO_APPROVE:-false}
       TZ: ${TZ:-America/Toronto}
     volumes:
-      - snapfifo:/snapfifo
+      - snapfifo-ram:/snapfifo
       - admindata:/data
 
 networks:
   lan:
     external: true
-    name: ${HC_LAN_NETWORK:-lan-vlan1}
+    name: ${HC_LAN_NETWORK:-lan}
 
 volumes:
-  snapfifo: {}
+  # The audio FIFO lives in RAM. On a disk-backed volume every read/write
+  # updates the FIFO's timestamps, and periodic writeback of that metadata
+  # stalls snapserver's reads for 100-300 ms every few seconds (audible
+  # dropouts / "resync"). tmpfs has no writeback.
+  snapfifo-ram:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=4m,mode=1777"
   snapdata: {}
   admindata: {}

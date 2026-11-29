@@ -28,6 +28,7 @@ from .charger import Charger
 from .db import NodeDB
 from .plexplayer import HouseCastPlayer, Registrar, companion_app
 from .snapcast import SnapcastClient, SnapcastError
+from .updates import Updater
 
 logging.basicConfig(level=os.environ.get("HC_LOG_LEVEL", "INFO"), format="%(asctime)s %(name)s %(levelname)s %(message)s")
 log = logging.getLogger("housecast")
@@ -66,6 +67,8 @@ PORT = int(os.environ.get("HC_PORT", "8080"))
 HEARTBEAT_SEC = 10
 OFFLINE_AFTER_SEC = 45
 
+UPDATE_REPO = os.environ.get("HC_UPDATE_REPO", "Cd084/HouseCast")
+SERVER_VERSION = os.environ.get("HC_VERSION", "dev")[:12]
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 db = NodeDB(str(DATA_DIR / "housecast.db"))
 snap = SnapcastClient(SNAP_HOST, SNAP_CONTROL_PORT)
@@ -75,6 +78,9 @@ registrar = Registrar(
     db.kv_get, db.kv_set, PLEX_USERS, PLEX_PINS,
 )
 
+# APKs for the phones: downloaded from GitHub Releases by the updater (or copied in by hand).
+DOWNLOADS = DATA_DIR / "downloads"
+updater = Updater(UPDATE_REPO, DOWNLOADS, db.kv_get, db.kv_set)
 charger = Charger(HA_URL, HA_TOKEN, CHARGE_LOW, CHARGE_HIGH, db.all, db.kv_get, db.kv_set)
 
 # node id -> pending commands, delivered on the next heartbeat
@@ -156,6 +162,8 @@ async def startup() -> None:
     asyncio.create_task(snap.run())
     asyncio.create_task(player.run())
     asyncio.create_task(charger.run())
+    if UPDATE_REPO:
+        asyncio.create_task(updater.run())
     if PLEX_TOKEN:
         asyncio.create_task(registrar.run())
     else:
@@ -192,9 +200,8 @@ async def index() -> FileResponse:
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
-# APKs for the phones (copy them into <data>/downloads). No auth: a phone
-# being set up has no admin password, and APKs aren't secret.
-DOWNLOADS = DATA_DIR / "downloads"
+# APKs for the phones. No auth: a phone being set up has no admin password,
+# and APKs aren't secret.
 
 
 @app.get("/apk")
@@ -202,7 +209,12 @@ async def downloads_page():
     from fastapi.responses import HTMLResponse
 
     files = sorted(p.name for p in DOWNLOADS.glob("*.apk")) if DOWNLOADS.is_dir() else []
-    items = "".join(f'<li><a href="/download/{f}">{f}</a></li>' for f in files) or "<li>No APKs uploaded yet.</li>"
+    lat = updater.latest
+    ver = {fn: lat.get("version") for app, fn in (("node", "housecast-node.apk"), ("remote", "housecast-remote.apk"))
+           if lat.get("apps", {}).get(app)}
+    items = "".join(
+        f'<li><a href="/download/{f}">{f}</a>{" (v" + ver[f] + ")" if ver.get(f) else ""}</li>' for f in files
+    ) or "<li>No APKs yet.</li>"
     return HTMLResponse(
         '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'
         f"<title>HouseCast downloads</title><body style='font:18px sans-serif;padding:16px'>"
@@ -251,6 +263,8 @@ def build_state() -> dict[str, Any]:
         "players": {PLAYER_NAME: {"reachable": True, **player.now_playing()}},
         "plex_users": registrar.status,
         "auto_approve": AUTO_APPROVE,
+        "server_version": SERVER_VERSION,
+        "updates": updater.status(),
         "charger": {"enabled": charger.enabled, "low": CHARGE_LOW, "high": CHARGE_HIGH, "error": charger.error},
         "default_stream": DEFAULT_STREAM,
     }
@@ -270,6 +284,10 @@ def _node_view(n: dict[str, Any] | None, c: dict[str, Any] | None, now: float) -
         "snap": None,
         "charge": charger.node_view((n or c)["id"]),  # type: ignore[index]
     }
+    if n:
+        ver = (n["status"] or {}).get("app_version") or (n["info"] or {}).get("app")
+        v["app_version"] = ver
+        v["update_available"] = updater.needs_update("node", ver)
     if c:
         v["snap"] = {
             "connected": c.get("connected", False),
@@ -377,7 +395,7 @@ class NodeCommand(BaseModel):
 
 @app.post("/api/nodes/{node_id}/command", dependencies=[Depends(require_admin)])
 async def queue_command(node_id: str, body: NodeCommand) -> dict[str, str]:
-    if body.cmd not in {"calibrate", "identify", "reconnect", "bt_connect", "restart"}:
+    if body.cmd not in {"calibrate", "identify", "reconnect", "bt_connect", "restart", "update"}:
         raise HTTPException(400, "unknown command")
     if db.get(node_id) is None:
         raise HTTPException(404, "not a HouseCast node")
@@ -501,13 +519,30 @@ async def node_calibration(node_id: str, cal: Calibration) -> dict[str, Any]:
 
 
 def _node_config(node: dict[str, Any]) -> dict[str, Any]:
+    ver = (node["status"] or {}).get("app_version") or (node["info"] or {}).get("app")
     return {
+        "update": updater.offer("node") if updater.needs_update("node", ver) else None,
         "name": node["name"],
         "approved": node["approved"],
         "snapserver": {"host": SNAP_PUBLIC_HOST, "port": SNAP_STREAM_PORT},
         "heartbeat_sec": HEARTBEAT_SEC,
         "latency_by_route": node["latency"],
     }
+
+
+@app.get("/api/updates")
+async def updates() -> dict[str, Any]:
+    """Latest app versions this server can hand out (no auth: phones ask)."""
+    return {"node": updater.offer("node"), "remote": updater.offer("remote"), "server": SERVER_VERSION}
+
+
+@app.post("/api/updates/check", dependencies=[Depends(require_admin)])
+async def updates_check() -> dict[str, Any]:
+    try:
+        await updater.check()
+    except Exception as e:
+        raise HTTPException(502, f"update check failed: {e}")
+    return build_state()
 
 
 @app.get("/api/health")

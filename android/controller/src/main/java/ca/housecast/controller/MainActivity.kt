@@ -193,7 +193,7 @@ private fun SettingsForm(vm: RemoteViewModel, current: ServerSettings, onDone: (
     Column(Modifier.padding(if (firstRun) 24.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (firstRun) {
             Text("Connect to your HouseCast server", style = MaterialTheme.typography.titleLarge)
-            Text("The address of the admin page, e.g. http://192.168.129.60:8080", style = MaterialTheme.typography.bodyMedium)
+            Text("The address of the admin page, e.g. http://192.168.1.50:8080", style = MaterialTheme.typography.bodyMedium)
         }
         OutlinedTextField(
             url, { url = it }, label = { Text("Server address") }, singleLine = true,
@@ -231,8 +231,19 @@ private fun Dashboard(vm: RemoteViewModel, s: HcState, error: String?) {
     val byId = s.nodes.associateBy { it.id }
     val pending = s.nodes.filter { !it.approved && (it.registered || it.streaming) }
     val offline = s.nodes.filter { it.approved && it.snap?.connected != true }
+    val appUpdate by vm.appUpdate.collectAsStateWithLifecycle()
     LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (error != null) item { Text("Connection problem: $error", color = MaterialTheme.colorScheme.error) }
+        appUpdate?.let { o ->
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("HouseCast Remote ${o.version} is available (you have ${BuildConfig.VERSION_NAME})", Modifier.weight(1f))
+                        Button(onClick = { vm.installUpdate() }) { Text("Install") }
+                    }
+                }
+            }
+        }
         if (!s.snapConnected) item { Text("Admin can't reach the Snapcast server", color = MaterialTheme.colorScheme.error) }
         items(s.players, key = { "p:" + it.name }) { PlayerCard(vm, it) }
         if (pending.isNotEmpty()) {
@@ -361,6 +372,7 @@ private fun NodeRow(vm: RemoteViewModel, s: HcState, n: HcNode) {
                     OutlinedButton(enabled = snap != null, onClick = { dialog = "move" }) { Text("Move to…") }
                     OutlinedButton(onClick = { dialog = "rename" }) { Text("Rename") }
                     if (app) OutlinedButton(onClick = { vm.command(n, "bt_connect") }) { Text("Reconnect BT") }
+                    if (app && n.updateAvailable) Button(onClick = { vm.command(n, "update") }) { Text("Update app") }
                     if (n.approved) OutlinedButton(onClick = { vm.setApproved(n, false) }) { Text("Revoke") }
                     OutlinedButton(onClick = { dialog = "forget" }) { Text("Forget", color = MaterialTheme.colorScheme.error) }
                 }
@@ -459,11 +471,13 @@ private fun summary(n: HcNode): String = listOfNotNull(
     n.routeName,
     n.battery?.let { "🔋$it%" + if (n.charging == true) "⚡" else "" },
     n.syncErrorMs?.takeIf { n.streaming }?.let { "±%.1f ms".format(kotlin.math.abs(it)) },
+    if (n.updateAvailable) "⬆ update" else null,
     if (!n.registered) n.snap?.client ?: "Snapcast client" else null,
 ).joinToString(" · ")
 
 private fun details(n: HcNode): List<String> = listOfNotNull(
     listOfNotNull(n.model, n.android?.let { "Android $it" }, n.snap?.ip).joinToString(" · ").ifBlank { null },
+    n.appVersion?.let { "App v$it" + if (n.updateAvailable) " · update available" else "" },
     n.syncErrorMs?.let { "Sync error %.2f ms · buffer %d ms · %d underruns".format(it, (n.bufferMs ?: 0.0).toInt(), n.underruns ?: 0) },
     n.wifiRssi?.let { "Wi-Fi $it dBm" },
     if (n.latencyByRoute.isNotEmpty()) "Calibrations: " + n.latencyByRoute.entries.joinToString { "${it.key.substringBefore(':')}${if (it.key.contains(':')) "(" + it.key.substringAfter(':').takeLast(5) + ")" else ""} ${it.value} ms" } else null,

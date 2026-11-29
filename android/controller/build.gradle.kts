@@ -11,6 +11,13 @@ val keyProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
+// Version comes from the git tag in CI (vX.Y.Z); local builds are 0.0.0-dev.
+val hcVersionName: String = (project.findProperty("hcVersion") as String?)?.removePrefix("v") ?: "0.0.0-dev"
+val hcVersionCode: Int = hcVersionName.substringBefore("-").split(".").let { p ->
+    val n = p.map { it.toIntOrNull() ?: 0 } + listOf(0, 0, 0)
+    n[0] * 10000 + n[1] * 100 + n[2]
+}.coerceAtLeast(1)
+
 android {
     namespace = "ca.housecast.controller"
     compileSdk = 37
@@ -21,8 +28,9 @@ android {
         // Runs on your everyday phone, not the old node phones.
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        // CI passes the release tag: -PhcVersion=0.3.0 -> versionName 0.3.0, versionCode 300.
+        versionCode = hcVersionCode
+        versionName = hcVersionName
     }
 
     signingConfigs {

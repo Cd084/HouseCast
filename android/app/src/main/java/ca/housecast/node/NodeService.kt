@@ -170,6 +170,7 @@ class NodeService : Service() {
         prefs.lastSnapHost = cfg.snapHost
         prefs.lastSnapPort = cfg.snapPort
         ensureSnap(cfg.snapHost, cfg.snapPort)
+        AppUpdater.onOffer(this, cfg.update, force = "update" in cfg.commands)
         updateNotification()
     }
 

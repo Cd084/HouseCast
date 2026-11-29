@@ -39,8 +39,20 @@ function setConn(ok, text) {
   el.className = "pill " + (ok ? "ok" : "bad");
 }
 
+function renderFooter(s) {
+  const f = document.getElementById("footer");
+  if (!f) return;
+  const u = s.updates || {};
+  const checked = u.checked ? new Date(u.checked * 1000).toLocaleString() : "not yet";
+  f.innerHTML = `Server ${esc(s.server_version || "?")} · latest app release: ${esc(u.latest ? "v" + u.latest : "none")}
+    (${esc(u.repo || "")}, checked ${esc(checked)}${u.error ? ", " + esc(u.error) : ""})
+    · <a href="/apk">APK downloads</a> · <button id="check-updates">Check now</button>`;
+  document.getElementById("check-updates").onclick = () => api("/api/updates/check", { method: "POST" }).then(render);
+}
+
 function render(s) {
   state = s;
+  renderFooter(s);
   loadSwitches(s);
   setConn(s.snapserver.connected, s.snapserver.connected ? `snapserver ${s.snapserver.host}` : "snapserver disconnected");
   renderPlayers(s);
@@ -152,7 +164,23 @@ function nodeCard(n, s) {
   $(".name").value = n.name;
   $(".name").onchange = (e) => editNode(n.id, { name: e.target.value });
   const info = n.info || {};
-  $(".meta").textContent = [info.model, info.android && `Android ${info.android}`, snap?.ip, !n.registered && snap?.client].filter(Boolean).join(" · ");
+  const latest = s.updates?.latest;
+  $(".meta").textContent = [
+    info.model,
+    info.android && `Android ${info.android}`,
+    snap?.ip,
+    n.app_version && `app v${n.app_version}${n.update_available ? ` → v${latest} available` : ""}`,
+    !n.registered && snap?.client,
+  ].filter(Boolean).join(" · ");
+  if (n.update_available) {
+    const u = $(".update");
+    u.hidden = false;
+    u.disabled = !n.online;
+    u.onclick = async () => {
+      await nodeCmd(n.id, "update");
+      u.textContent = "Prompt sent to phone";
+    };
+  }
 
   const muted = snap ? snap.muted : true;
   $(".mute").textContent = muted ? "🔇" : "🔊";

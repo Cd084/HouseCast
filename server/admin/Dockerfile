@@ -10,6 +10,10 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 
+# Git commit (set by CI); shown in the admin.
+ARG HC_VERSION=dev
+ENV HC_VERSION=${HC_VERSION}
+
 ENV HC_DATA=/data HC_PORT=8080
 VOLUME /data
 # 8080 admin UI/API; 32500+ one Plex player endpoint per Plex Home user

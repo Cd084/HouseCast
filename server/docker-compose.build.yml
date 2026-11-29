@@ -1,0 +1,9 @@
+# Local builds instead of the published images:
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+services:
+  snapserver:
+    build: ./snapserver
+    image: housecast-snapserver:local
+  admin:
+    build: ./admin
+    image: housecast-admin:local

@@ -20,6 +20,7 @@ class AdminLink(private val baseUrl: String, private val token: String) {
         val snapPort: Int,
         val heartbeatSec: Int,
         val commands: List<String>,
+        val update: AppUpdater.Offer? = null,
     )
 
     fun register(id: String, name: String, info: JSONObject): Config =
@@ -44,6 +45,9 @@ class AdminLink(private val baseUrl: String, private val token: String) {
             snapPort = snap.optInt("port", 1704),
             heartbeatSec = j.optInt("heartbeat_sec", 10),
             commands = List(cmds?.length() ?: 0) { cmds!!.getJSONObject(it).getString("cmd") },
+            update = j.optJSONObject("update")?.let {
+                AppUpdater.Offer(it.getString("version"), it.getInt("code"), it.getString("url"))
+            },
         )
     }
 
