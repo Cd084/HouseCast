@@ -175,6 +175,9 @@ function nodeCard(n, s) {
   if (st.underruns) bits.push(`${st.underruns} underruns`);
   if (st.battery != null) bits.push(`🔋${st.battery}%${st.charging ? "⚡" : ""}`);
   if (st.wifi_rssi != null) bits.push(`Wi-Fi ${st.wifi_rssi} dBm`);
+  if (st.quiet) bits.push(
+    st.quiet === "dnd" ? "🔕 quiet" : st.quiet === "volumes" ? "🔕 quiet (no DND access)" : st.quiet === "off" ? "🔔 other sounds ON" : `⚠ ${st.quiet}`
+  );
   if (n.last_seen && !n.online) bits.push(`last seen ${new Date(n.last_seen * 1000).toLocaleString()}`);
   $(".sync").textContent = bits.join(" · ");
 

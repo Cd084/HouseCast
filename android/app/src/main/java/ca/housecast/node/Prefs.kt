@@ -35,6 +35,11 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("max_media_volume", true)
         set(v) = sp.edit().putBoolean("max_media_volume", v).apply()
 
+    /** Silence ringer, notifications, alarms and system sounds (see Quiet). */
+    var quietPhone: Boolean
+        get() = sp.getBoolean("quiet_phone", true)
+        set(v) = sp.edit().putBoolean("quiet_phone", v).apply()
+
     var enabled: Boolean
         get() = sp.getBoolean("enabled", true)
         set(v) = sp.edit().putBoolean("enabled", v).apply()

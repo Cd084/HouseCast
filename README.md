@@ -141,6 +141,10 @@ Tips for old phones:
 
 * Keep them on charge, but not at 100% all the time (see Battery care).
 * Turn off "battery optimization" and any OEM "app killer" for HouseCast.
+* Leave **Quiet phone** on (default): the app holds ringer, notification,
+  alarm and system volumes at 0. Tap **Allow Do Not Disturb access** once so it
+  can also turn on Do Not Disturb with only media allowed; the admin shows 🔕
+  per node. Removing the SIM and signing out of accounts you don't need helps too.
 * Use a wired connection to the amp where you can. Aux has no hidden delay;
   Bluetooth needs calibration.
 

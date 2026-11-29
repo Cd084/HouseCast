@@ -31,6 +31,7 @@ import ca.housecast.node.BuildConfig
 import ca.housecast.node.NodeService
 import ca.housecast.node.NodeState
 import ca.housecast.node.Prefs
+import ca.housecast.node.Quiet
 
 /**
  * Setup and status screen. Plain Views (no AndroidX) so it runs on the
@@ -98,6 +99,11 @@ class MainActivity : Activity() {
             isChecked = prefs.maxMediaVolume
         }
         col.addView(maxVol)
+        val quiet = CheckBox(this).apply {
+            text = "Quiet phone: silence ringer, notifications, alarms and system sounds (only HouseCast plays)"
+            isChecked = prefs.quietPhone
+        }
+        col.addView(quiet)
         val enabled = CheckBox(this).apply {
             text = "Node enabled (starts on boot)"
             isChecked = prefs.enabled
@@ -110,6 +116,7 @@ class MainActivity : Activity() {
             prefs.nodeToken = token.text.toString()
             prefs.btDevice = devices.getOrNull(spinner.selectedItemPosition - 1)?.address.orEmpty()
             prefs.maxMediaVolume = maxVol.isChecked
+            prefs.quietPhone = quiet.isChecked
             prefs.enabled = enabled.isChecked
             stopService(Intent(this, NodeService::class.java))
             if (prefs.enabled) ui.postDelayed({ NodeService.startForegroundCompat(this) }, 500)
@@ -122,6 +129,10 @@ class MainActivity : Activity() {
             NodeService.startForegroundCompat(this, NodeService.ACTION_IDENTIFY)
         })
         if (Build.VERSION.SDK_INT >= 23) {
+            col.addView(button("Allow Do Not Disturb access (fully silences other sounds)") {
+                if (Quiet.hasDndAccess(this)) toast("Already allowed")
+                else startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+            })
             col.addView(button("Allow running in background (battery)") {
                 val pm = getSystemService(POWER_SERVICE) as PowerManager
                 if (pm.isIgnoringBatteryOptimizations(packageName)) {
@@ -170,6 +181,12 @@ class MainActivity : Activity() {
             }
             c?.settings?.let { appendLine("Volume:   ${it.volume}${if (it.muted) " (muted)" else ""}") }
             NodeState.route?.let { appendLine("Output:   ${it.name}") }
+            if (NodeState.quiet.isNotBlank()) appendLine("Quiet:    ${when (NodeState.quiet) {
+                "dnd" -> "yes (Do Not Disturb, media only)"
+                "volumes" -> "yes (volumes at 0; allow DND access to be sure)"
+                "off" -> "off"
+                else -> NodeState.quiet + " (allow DND access)"
+            }}")
             if (NodeState.bt.isNotBlank()) appendLine("BT:       ${NodeState.bt}")
             if (NodeState.lastCalibration.isNotBlank()) append("Calib:    ${NodeState.lastCalibration}")
         }

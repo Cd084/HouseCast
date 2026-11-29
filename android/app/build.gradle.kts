@@ -26,8 +26,8 @@ android {
         // media-playback foreground service from BOOT_COMPLETED, and a node
         // must come back by itself after a power cut.
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
     signingConfigs {

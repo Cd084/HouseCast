@@ -465,6 +465,7 @@ class Heartbeat(BaseModel):
     charging: bool | None = None
     wifi_rssi: int | None = None
     app_version: str | None = None
+    quiet: str | None = None  # dnd | volumes | partial: ... | off
 
 
 @app.post("/api/node/{node_id}/heartbeat", dependencies=[Depends(require_node)])

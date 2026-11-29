@@ -29,6 +29,7 @@ import java.util.concurrent.TimeUnit
 
 /** Live status for the UI. */
 object NodeState {
+    @Volatile var quiet: String = ""
     @Volatile var admin: String = "starting"
     @Volatile var adminUrl: String = ""
     @Volatile var approved: Boolean? = null
@@ -77,6 +78,7 @@ class NodeService : Service() {
             // The phone is a line-level source; the amp/radio does volume.
             audio.setStreamVolume(AudioManager.STREAM_MUSIC, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC), 0)
         }
+        NodeState.quiet = Quiet.enforce(this, prefs.quietPhone)
         bt.start()
         watchRoutes()
 
@@ -207,6 +209,7 @@ class NodeService : Service() {
             .put("snap_connected", c?.connected == true)
             .put("playing", p?.engine?.synced == true)
             .put("app_version", BuildConfig.VERSION_NAME)
+            .put("quiet", Quiet.enforce(this, prefs.quietPhone).also { NodeState.quiet = it })
         if (p != null) {
             j.put("sync_error_ms", p.engine.errorUs / 1000.0)
             j.put("buffer_ms", p.engine.queuedMs())
