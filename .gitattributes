@@ -1,6 +1,7 @@
-* text=auto
-*.sh text eol=lf
-gradlew text eol=lf
-*.conf text eol=lf
-Dockerfile text eol=lf
+* text=auto eol=lf
+*.bat text eol=crlf
+*.png binary
+*.jpg binary
 *.jar binary
+*.keystore binary
+*.apk binary
