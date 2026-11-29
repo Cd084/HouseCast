@@ -92,6 +92,8 @@ docker compose pull && docker compose up -d
 # later, to update: git pull && docker compose pull && docker compose up -d
 ```
 
+**Moving or rebuilding the server:** in the admin, **Download backup** first; after the new install is up, **Restore from file…**. Nodes come back approved, with their calibrations and plugs.
+
 To build the images yourself instead:
 `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`.
 
