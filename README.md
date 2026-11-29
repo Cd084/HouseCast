@@ -2,22 +2,21 @@
 
 Whole-house synchronized audio for Plex, using old Android phones as speakers.
 
-Cast from Plexamp (or any app that can control Plexamp) to **HouseCast**, and every
-room plays the same music at the same moment. Each room has an old phone
+Cast from Plexamp, Plex or DukeBoxarr to **HouseCast**, signed in as anyone in
+your Plex Home, and every room plays the same music at the same moment. Each room has an old phone
 plugged into an amp, radio or Bluetooth speaker.
 
 ```
- Plexamp / DukeBoxarr / …        cast to "HouseCast"
-            │
+ Plexamp / Plex / DukeBoxarr (any Plex Home user)   cast to "HouseCast"
+            │ Plex Companion API :32500-32507 (one port per Home user)
             ▼
  ┌──────────────── Docker host ─────────────────────────────┐
- │ housecast-plexamp   Plexamp headless (a real Plex player) │
- │      │ ALSA → raw PCM 48k/16/2                            │
- │      ▼ /snapfifo/plexamp                                  │
+ │ housecast-admin   built-in Plex player + web admin +      │
+ │      │            node API (FastAPI)                      │
+ │      │ ffmpeg → raw PCM 48k/16/2 → /snapfifo/housecast     │
+ │      ▼                                                    │
  │ housecast-snapserver  Snapcast: timestamps every 20 ms    │
- │      │                chunk with server time              │
- │      │ :1705 JSON-RPC                                     │
- │ housecast-admin   web admin + node API (FastAPI)          │
+ │                       chunk with server time              │
  └──────┼────────────────────────────────────────────────────┘
         │ :1704 TCP (audio + clock sync)   :8080 HTTP (register/heartbeat)
    ┌────┴──────┬────────────┬───────────────┬──────────────┐
@@ -67,48 +66,42 @@ every frame stays within ±0.4 ms of target with a ±300 ppm sound card and
 
 ## Server setup
 
-Needs a Linux Docker host on the same LAN as the phones, and **Plex Pass**
-(Plexamp headless requires it).
+Needs a Linux Docker host on the same LAN as the phones, and the **Plex token
+of your Plex Home admin** ([how to find it](https://support.plex.tv/articles/204059436)).
+No Plex Pass needed.
 
 ```sh
 cd server
-cp .env.example .env      # set IPs; see below
-docker compose build
+cp .env.example .env      # set HC_SERVER_IP and HC_PLEX_TOKEN
+docker compose up -d --build
 ```
 
-### First start: claim Plexamp
+### Who can cast: everyone in your Plex Home
 
-1. Get a claim token from <https://plex.tv/claim>. It is valid for 4 minutes.
-2. Put it in `.env` as `PLEXAMP_CLAIM_TOKEN=claim-…` and run `docker compose up -d`.
-3. `docker logs -f housecast-plexamp` should show Plexamp signing in, then
-   exiting. The restart policy starts it again, now signed in.
-4. Remove the token from `.env`. The sign-in is kept in the `plexamp` volume.
-5. Open `http://<plexamp container IP>:32500` (see `docker inspect housecast-plexamp`). Make sure the audio output is **default**
-   (that's the ALSA device that feeds Snapcast) and pick your Plex library.
+Plex only offers a cast target to the account that owns it. So the admin
+registers its built-in player with plex.tv **once per Plex Home user**,
+using the admin token the same way "Switch Home User" does. Each user gets
+their own device entry and port (32500, 32501, ...), all driving the one
+audio engine. Nothing changes in anyone's Plex account, and managed users
+(kids) keep their restrictions: the player fetches music with the token of
+whoever cast.
 
-Then **HouseCast** shows up as a cast target in Plexamp.
+* **Last cast wins:** whoever casts most recently takes over the speakers.
+* New Home users are picked up within an hour (registration refreshes hourly)
+  or on restart.
+* `HC_PLEX_USERS=1Family,Amy` limits it to some users.
+* PIN-protected users need their PIN in `HC_PLEX_PINS=Amy=1234`.
+* Friends outside your Home can't be offered the player (Plex has no way to
+  get their token without them signing in).
+* Up to 8 users by default (`HC_PLAYER_PORTS`).
 
-### More than one Plex account (Plex Home members, friends)
-
-Plex only shows a cast target to the account that owns it, so HouseCast runs
-**one Plexamp per account**: `plexamp` and `plexamp-2` in the compose file.
-Add more by copying the `plexamp-2` block. Each one writes its own Snapcast
-stream (`HC_STREAMS`, e.g. `cd084=plexamp,1Family=plexamp-2`). A Snapcast
-**meta stream called `HouseCast`** plays whichever of them is active, and
-every zone listens to it, so the whole house plays whatever was cast, from
-whichever account. When a second account starts playing, the admin pauses the
-first one ("last play wins").
-
-Claim each instance with a token generated **while signed in as that account**
-(`PLEXAMP_CLAIM_TOKEN`, `PLEXAMP2_CLAIM_TOKEN`, ...). In the admin, a zone can
-be pinned to one account's stream instead of `HouseCast`.
+The admin page shows which users the player is registered for.
 
 ### Networking
 
 Only **one fixed IP** is needed: `HC_SERVER_IP`. snapserver and the admin
 share it (the admin runs in snapserver's network namespace), because phones
-remember it. Plexamp takes a dynamic IP from the LAN network's pool; Plex
-finds it by discovery, so its address can change freely. The LAN network is an
+and Plex remember it. The LAN network is an
 external macvlan network (`HC_LAN_NETWORK`, default `lan-vlan1`). On a simple
 single-NIC host you can use `network_mode: host` instead.
 
@@ -117,12 +110,14 @@ single-NIC host you can use `network_mode: host` instead.
 | snapserver | 1704 | nodes: audio + clock sync |
 | snapserver | 1705 / 1780 | admin (JSON-RPC); 1780 also serves Snapcast's own web UI if installed |
 | admin | 8080 | you (web UI); nodes (API); advertised over mDNS as `_housecast._tcp` |
-| plexamp | 32500 | Plexamp settings page and player API |
+| admin | 32500-32507 | Plex player API, one port per Plex Home user |
 
 ### Admin settings (`.env`)
 
 | Var | Meaning |
 |---|---|
+| `HC_PLEX_TOKEN` | Plex Home admin token; registers the player for every Home user |
+| `HC_PLEX_USERS` / `HC_PLEX_PINS` | Limit to some Home users / PINs for protected users |
 | `HC_ADMIN_PASSWORD` | Turns on basic auth (user `admin`) for the web UI |
 | `HC_NODE_TOKEN` | Nodes must send this token (set the same value in the app) |
 | `HC_AUTO_APPROVE` | `true` lets new nodes play immediately |
@@ -183,9 +178,9 @@ cd android && ./gradlew :controller:assembleRelease   # or :controller:assembleD
 ```
 server/
   docker-compose.yml, .env.example
-  plexamp/      Plexamp headless image; ALSA → Snapcast FIFO
   snapserver/   Debian's snapserver + config (pcm, 1000 ms buffer)
-  admin/        FastAPI admin + node API + web UI
+  admin/        FastAPI admin + node API + web UI + built-in Plex player
+                (app/plexplayer.py: Plex Companion player, ffmpeg → FIFO)
 android/controller/  HouseCast Remote: admin app (Compose, minSdk 26)
 android/        HouseCast Node (Kotlin, no AndroidX, minSdk 21)
   …/snap/SyncEngine.kt    the sync/drift-correction logic (pure, unit-tested)
@@ -209,17 +204,17 @@ HC_SNAPSERVER=host:1704 ./gradlew :app:testDebugUnitTest
 
 * Only the **pcm** codec is decoded on the node (about 1.5 Mbit/s per node; fine on
   home Wi-Fi). FLAC/Opus would need MediaCodec work.
-* Plexamp headless is castable from Plexamp. Plex Web may not list it.
-  DukeBoxarr can drive it through the Plex player API on :32500.
-* One Plexamp = one stream. For independent zones (e.g. different music
-  outside), add a second Plexamp container + FIFO + `source =` line, then
-  pick the stream per zone in the admin.
+* Castable from Plexamp and the Plex mobile apps. Plex Web (https) may not be
+  able to reach a plain-http LAN player.
+* One player = one stream: the whole house plays the same thing. Other sources
+  can be added as extra FIFOs in `HC_STREAMS` and picked per zone in the admin.
+* Pause / skip take about a second to be heard (the Snapcast buffer).
 * Remote **Calibrate** on Android 11+ needs the microphone in a foreground
   service. If the node was started at boot on Android 14+, open the app once
   (or calibrate from the app's own button).
 * Automatic Bluetooth reconnect uses a hidden Android API: it works on most
   phones up to Android 12. Newer phones rely on the speaker's own auto-reconnect.
-* Pausing in Plexamp stops the stream. Nodes play silence, then re-align
+* Pausing stops the stream. Nodes play silence, then re-align
   instantly when it resumes (counted as one "underrun").
 
 ## License

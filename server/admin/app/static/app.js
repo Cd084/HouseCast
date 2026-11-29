@@ -99,8 +99,14 @@ function renderPlayers(s) {
       if (p.art) img.src = p.art;
       const body = document.createElement("div");
       const title = p.title ? `${p.title}` : p.reachable ? "Nothing playing" : `${name} unreachable`;
-      body.innerHTML = `<div class="sub">${esc(name)} · ${esc(p.state)}</div><div class="title">${esc(title)}</div>
-        <div class="sub">${esc([p.artist, p.album].filter(Boolean).join(" — "))}</div>`;
+      const by = p.cast_by ? ` · cast by ${p.cast_by}` : "";
+      const users = Object.entries(s.plex_users || {});
+      const reg = users.length
+        ? users.map(([u, st]) => `${u}${st.startsWith("registered") ? "" : " (" + st + ")"}`).join(", ")
+        : "not registered with Plex yet (HC_PLEX_TOKEN?)";
+      body.innerHTML = `<div class="sub">${esc(name)} · ${esc(p.state)}${esc(by)}</div><div class="title">${esc(title)}</div>
+        <div class="sub">${esc([p.artist, p.album].filter(Boolean).join(" — "))}</div>
+        <div class="sub small">Cast target for: ${esc(reg)}</div>`;
       const ctl = document.createElement("div");
       ctl.className = "ctl";
       for (const [label, action] of [["⏮", "skipPrevious"], [p.state === "playing" ? "⏸" : "▶", p.state === "playing" ? "pause" : "play"], ["⏭", "skipNext"]]) {
