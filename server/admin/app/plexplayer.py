@@ -40,6 +40,7 @@ with warnings.catch_warnings():
     import audioop  # stdlib until 3.13; plenty for a volume multiply
 
 log = logging.getLogger("housecast.player")
+DEBUG = os.environ.get("HC_PLAYER_DEBUG", "").lower() in ("1", "true", "yes")
 
 PRODUCT = "HouseCast"
 VERSION = "1.0"
@@ -75,9 +76,10 @@ class AudioEngine:
         self.started_at = 0.0
 
     def position_ms(self) -> int:
-        return max(0, self.base_ms + self.bytes_out // BYTES_PER_MS - OUTPUT_LAG_MS)
+        # Never report less than where we were asked to start.
+        return self.base_ms + max(0, self.bytes_out // BYTES_PER_MS - OUTPUT_LAG_MS)
 
-    def play(self, url: str, offset_ms: int = 0) -> int:
+    def play(self, url: str, offset_ms: int = 0, paused: bool = False) -> int:
         with self._lock:
             self._kill()
             self._gen += 1
@@ -85,7 +87,7 @@ class AudioEngine:
             self.base_ms = offset_ms
             self.bytes_out = 0
             self.started_at = time.monotonic()
-            self._paused.clear()
+            (self._paused.set if paused else self._paused.clear)()
             cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error"]
             if url.startswith("http"):
                 cmd += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
@@ -276,7 +278,8 @@ class HouseCastPlayer:
                 self.index = 0 if self.queue else -1
             log.info("%s cast: %d items, starting at #%d", vp.user_title, len(self.queue), self.index)
             self._fail_streak = 0
-            await self._start_current(offset)
+            # Controllers hand over paused=1 and then send play themselves.
+            await self._start_current(offset, paused=q.get("paused") == "1")
 
     _selected_id: Any = None
 
@@ -315,14 +318,14 @@ class HouseCastPlayer:
         sep = "&" if "?" in part else "?"
         return f"{self.server.base}{part}{sep}X-Plex-Token={self.server.token}"
 
-    async def _start_current(self, offset_ms: int = 0) -> None:
+    async def _start_current(self, offset_ms: int = 0, paused: bool = False) -> None:
         item = self.current
         if item is None:
             await self._stop()
             return
-        self.state = "playing"
+        self.state = "paused" if paused else "playing"
         self.engine.volume = self.volume / 100
-        self._gen = self.engine.play(self._track_url(item), offset_ms)
+        self._gen = self.engine.play(self._track_url(item), offset_ms, paused=paused)
         log.info("playing %s - %s", item.get("grandparentTitle") or item.get("originalTitle"), item.get("title"))
         self._bump()
 
@@ -407,11 +410,7 @@ class HouseCastPlayer:
                     break
         elif action == "seekTo":
             if self.current:
-                paused = self.state == "paused"
-                await self._start_current(int(float(q.get("offset", "0"))))
-                if paused:
-                    self.engine.pause(True)
-                    self.state = "paused"
+                await self._start_current(int(float(q.get("offset", "0"))), paused=self.state == "paused")
         elif action in ("stepForward", "stepBack"):
             if self.current:
                 delta = 30000 if action == "stepForward" else -15000
@@ -634,6 +633,11 @@ def companion_app(player: HouseCastPlayer, vp_for_port: Callable[[int], VirtualP
                 log.exception("companion %s failed", path)
                 status, body = 500, f'<Response code="500" status={quoteattr(str(e))}/>'
 
+        if DEBUG and vp is not None:
+            safe_q = {k: v for k, v in q.items() if "token" not in k.lower()}
+            hdrs = {k: v for k, v in headers.items() if k.startswith("x-plex") and "token" not in k}
+            log.info("COMPANION %s %s %s q=%s hdr=%s -> %d %s", scope["client"][0], scope["method"], path,
+                     safe_q, hdrs, status, body[:700])
         out = body.encode()
         rh = [
             (b"content-type", b"text/xml; charset=utf-8"),

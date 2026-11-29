@@ -30,7 +30,7 @@ services:
 
   admin:
     build: ./admin
-    image: housecast-admin:3
+    image: housecast-admin:4
     container_name: housecast-admin
     restart: unless-stopped
     depends_on: [snapserver]
@@ -47,6 +47,7 @@ services:
       HC_PLEX_USERS: ${HC_PLEX_USERS:-}
       HC_PLEX_PINS: ${HC_PLEX_PINS:-}
       HC_PLAYER_PORTS: ${HC_PLAYER_PORTS:-8}
+      HC_PLAYER_DEBUG: ${HC_PLAYER_DEBUG:-}
       HC_ADMIN_PASSWORD: ${HC_ADMIN_PASSWORD:-}
       HC_NODE_TOKEN: ${HC_NODE_TOKEN:-}
       HC_AUTO_APPROVE: ${HC_AUTO_APPROVE:-false}
