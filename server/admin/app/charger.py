@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from typing import Any, Callable
 
@@ -77,7 +78,7 @@ class Charger:
         out = []
         for s in r.json():
             e = s["entity_id"]
-            if e.startswith("switch.") and not e.endswith(_NOISE):
+            if e.startswith("switch.") and not re.sub(r"_\d+$", "", e).endswith(_NOISE):
                 out.append({"entity_id": e, "name": s["attributes"].get("friendly_name") or e, "state": s["state"]})
         return sorted(out, key=lambda x: x["name"].lower())
 
