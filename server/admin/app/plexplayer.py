@@ -23,7 +23,9 @@ import asyncio
 import contextlib
 import logging
 import os
+import queue
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
@@ -59,8 +61,15 @@ CONTROLLABLE = "playPause,stop,volume,shuffle,repeat,seekTo,skipPrevious,skipNex
 class AudioEngine:
     """Decodes one URL at a time with ffmpeg and pumps PCM into the FIFO.
 
-    Runs in its own thread with blocking I/O; the FIFO's back-pressure
-    (snapserver reads it in real time) paces everything."""
+    Two threads per track:
+      * decoder: reads ffmpeg's output as fast as it comes into a read-ahead
+        queue (up to READAHEAD_S seconds), so a slow or stalled HTTP fetch from
+        Plex doesn't starve the speakers;
+      * pump: writes the queue into the FIFO; the FIFO's back-pressure
+        (snapserver reads it in real time) paces playback.
+    """
+
+    READAHEAD_S = 60
 
     def __init__(self, fifo: str, on_end: Callable[[int, bool], None]):
         self.fifo = fifo
@@ -74,6 +83,7 @@ class AudioEngine:
         self.base_ms = 0
         self.bytes_out = 0
         self.started_at = 0.0
+        self.stalls = 0  # times the read-ahead ran dry mid-track
 
     def position_ms(self) -> int:
         # Never report less than where we were asked to start.
@@ -94,9 +104,13 @@ class AudioEngine:
             if offset_ms:
                 cmd += ["-ss", f"{offset_ms / 1000:.3f}"]
             cmd += ["-i", url, "-vn", "-f", "s16le", "-ar", "48000", "-ac", "2", "-"]
-            self._proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            # stderr to a file: an unread pipe would eventually block ffmpeg.
+            err = tempfile.TemporaryFile()
+            self._proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err)
             proc = self._proc
-        threading.Thread(target=self._pump, args=(gen, proc), daemon=True, name=f"pump{gen}").start()
+        q: queue.Queue[bytes | None] = queue.Queue(maxsize=self.READAHEAD_S * 1000 // 20)
+        threading.Thread(target=self._decode, args=(gen, proc, q), daemon=True, name=f"dec{gen}").start()
+        threading.Thread(target=self._pump, args=(gen, proc, q, err), daemon=True, name=f"pump{gen}").start()
         return gen
 
     def pause(self, paused: bool) -> None:
@@ -118,17 +132,50 @@ class AudioEngine:
             self._fd = os.open(self.fifo, os.O_WRONLY)
         return self._fd
 
-    def _pump(self, gen: int, proc: subprocess.Popen) -> None:
+    def _decode(self, gen: int, proc: subprocess.Popen, q: "queue.Queue[bytes | None]") -> None:
+        assert proc.stdout is not None
+        buf = b""
+        try:
+            while gen == self._gen:
+                data = proc.stdout.read(CHUNK * 16)
+                if not data:
+                    break
+                buf += data
+                while len(buf) >= CHUNK:
+                    piece, buf = buf[:CHUNK], buf[CHUNK:]
+                    while gen == self._gen:
+                        try:
+                            q.put(piece, timeout=0.5)
+                            break
+                        except queue.Full:
+                            continue
+        except Exception:
+            log.exception("decoder crashed")
+        if buf and gen == self._gen:
+            with contextlib.suppress(queue.Full):
+                q.put(buf, timeout=1)
+        with contextlib.suppress(queue.Full):
+            q.put(None, timeout=1)
+
+    def _pump(self, gen: int, proc: subprocess.Popen, q: "queue.Queue[bytes | None]", err) -> None:  # type: ignore[no-untyped-def]
         failed = False
         try:
-            assert proc.stdout is not None
             while True:
                 while self._paused.is_set() and gen == self._gen:
                     time.sleep(0.05)
                 if gen != self._gen:
                     return
-                data = proc.stdout.read(CHUNK)
-                if not data:
+                t0 = time.monotonic()
+                try:
+                    data = q.get(timeout=30)
+                except queue.Empty:
+                    log.warning("no audio from ffmpeg for 30 s; giving up on this track")
+                    break
+                waited = time.monotonic() - t0
+                if waited > 0.1 and self.bytes_out > 0 and data is not None:
+                    self.stalls += 1
+                    log.warning("read-ahead ran dry for %d ms (Plex fetch/decoder too slow)", waited * 1000)
+                if data is None:
                     break
                 if gen != self._gen:
                     return
@@ -145,14 +192,21 @@ class AudioEngine:
                     time.sleep(0.5)
                     continue
                 self.bytes_out += len(data)
-            proc.wait(timeout=5)
+            if gen != self._gen:
+                return
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=5)
             if proc.returncode not in (0, None) or self.bytes_out == 0:
-                err = (proc.stderr.read() if proc.stderr else b"").decode(errors="replace").strip()
-                log.warning("ffmpeg exited %s after %d ms: %s", proc.returncode, self.bytes_out // BYTES_PER_MS, err[-400:])
+                err.seek(0)
+                msg = err.read().decode(errors="replace").strip()
+                log.warning("ffmpeg exited %s after %d ms: %s", proc.returncode, self.bytes_out // BYTES_PER_MS, msg[-400:])
                 failed = self.bytes_out == 0
         except Exception:
             log.exception("audio pump crashed")
             failed = True
+        finally:
+            with contextlib.suppress(Exception):
+                err.close()
         if gen == self._gen:
             self.on_end(gen, failed)
 
