@@ -60,13 +60,22 @@ class NodeDB:
 
     def upsert_registration(self, node_id: str, name: str, info: dict[str, Any], auto_approve: bool) -> dict[str, Any]:
         now = time.time()
+        # Remember the name the phone itself reported, so we can tell "renamed
+        # on the phone" (new reported name -> it wins) from "phone restarted"
+        # (same reported name -> keep a name set in the admin). Last rename wins.
+        info = {**info, "reported_name": name}
         with self._lock:
-            existing = self._conn.execute("SELECT id FROM nodes WHERE id=?", (node_id,)).fetchone()
+            existing = self._conn.execute("SELECT info FROM nodes WHERE id=?", (node_id,)).fetchone()
             if existing:
-                # Keep the admin-chosen name; only refresh device info.
-                self._conn.execute(
-                    "UPDATE nodes SET info=?, last_seen=? WHERE id=?", (json.dumps(info), now, node_id)
-                )
+                old = json.loads(existing[0] or "{}")
+                if old.get("reported_name") != name:
+                    self._conn.execute(
+                        "UPDATE nodes SET name=?, info=?, last_seen=? WHERE id=?", (name, json.dumps(info), now, node_id)
+                    )
+                else:
+                    self._conn.execute(
+                        "UPDATE nodes SET info=?, last_seen=? WHERE id=?", (json.dumps(info), now, node_id)
+                    )
             else:
                 self._conn.execute(
                     "INSERT INTO nodes (id, name, approved, created, last_seen, info) VALUES (?,?,?,?,?,?)",
