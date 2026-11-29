@@ -192,6 +192,31 @@ async def index() -> FileResponse:
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
+# APKs for the phones (copy them into <data>/downloads). No auth: a phone
+# being set up has no admin password, and APKs aren't secret.
+DOWNLOADS = DATA_DIR / "downloads"
+
+
+@app.get("/apk")
+async def downloads_page():
+    from fastapi.responses import HTMLResponse
+
+    files = sorted(p.name for p in DOWNLOADS.glob("*.apk")) if DOWNLOADS.is_dir() else []
+    items = "".join(f'<li><a href="/download/{f}">{f}</a></li>' for f in files) or "<li>No APKs uploaded yet.</li>"
+    return HTMLResponse(
+        '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'
+        f"<title>HouseCast downloads</title><body style='font:18px sans-serif;padding:16px'>"
+        f"<h1>HouseCast</h1><ul style='line-height:2.2'>{items}</ul></body>"
+    )
+
+
+@app.get("/download/{name}")
+async def download(name: str) -> FileResponse:
+    path = DOWNLOADS / name
+    if "/" in name or not name.endswith(".apk") or not path.is_file():
+        raise HTTPException(404, "not found")
+    return FileResponse(path, media_type="application/vnd.android.package-archive", filename=name)
+
 
 # ---------------------------------------------------------------- state view
 

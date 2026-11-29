@@ -126,7 +126,8 @@ single-NIC host you can use `network_mode: host` instead.
 
 ## Node setup (each phone)
 
-1. Install the APK from `android/` (`./gradlew assembleRelease`, or the debug build).
+1. Install the APK: build it (`cd android && ./gradlew :app:assembleDebug`), copy it into the admin's
+   data volume under `downloads/`, then open `http://<HC_SERVER_IP>:8080/apk` on the phone.
 2. Open **HouseCast Node** and grant the microphone, Bluetooth and notification permissions.
 3. Name it ("Garage"). Leave the server blank to find it automatically, or
    enter `http://<HC_SERVER_IP>:8080`.
