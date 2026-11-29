@@ -30,7 +30,7 @@ services:
 
   admin:
     build: ./admin
-    image: housecast-admin:4
+    image: housecast-admin:5
     container_name: housecast-admin
     restart: unless-stopped
     depends_on: [snapserver]

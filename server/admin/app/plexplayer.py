@@ -261,8 +261,9 @@ class HouseCastPlayer:
             offset = int(float(q.get("offset", "0") or 0))
             ck = q.get("containerKey", "")
             if ck.startswith("/playQueues/"):
-                self.container_key = ck
                 self.pq_id = ck.split("/")[2].split("?")[0]
+                # Report it the way Plexamp does: no query string.
+                self.container_key = f"/playQueues/{self.pq_id}"
                 await self._load_queue()
                 sel = None
                 for i, it in enumerate(self.queue):
@@ -458,14 +459,8 @@ class HouseCastPlayer:
                 providerIdentifier="com.plexapp.plugins.library",
             )
             if include_metadata:
-                keep = (
-                    "ratingKey", "key", "parentRatingKey", "grandparentRatingKey", "guid", "type", "title",
-                    "parentTitle", "grandparentTitle", "originalTitle", "parentYear", "index", "parentIndex",
-                    "thumb", "parentThumb", "grandparentThumb", "art", "duration", "librarySectionID",
-                    "playQueueItemID", "userRating", "viewCount",
-                )
-                attrs = " ".join(f"{k}={quoteattr(str(item[k]))}" for k in keep if item.get(k) is not None)
-                track = f"<Track {attrs}/>"
+                # Full metadata incl. Media/Part/Stream, like Plexamp's own timeline.
+                track = _to_xml("Track", {**item, "source": self.server.machine_id})
         else:
             a.update(time=0, volume=self.volume, shuffle=self.shuffle, repeat=self.repeat)
         tl_attrs = " ".join(f"{k}={quoteattr(str(v))}" for k, v in a.items())
@@ -548,6 +543,21 @@ class HouseCastPlayer:
                     f"&X-Plex-Token={self.server.token}"
                 )
         return out
+
+
+def _to_xml(tag: str, obj: dict[str, Any]) -> str:
+    """Plex JSON metadata -> the equivalent XML element (scalars become
+    attributes, lists of objects become child elements named after the key)."""
+    attrs, children = [], []
+    for k, v in obj.items():
+        if isinstance(v, bool):
+            attrs.append(f"{k}={quoteattr('1' if v else '0')}")
+        elif isinstance(v, (str, int, float)):
+            attrs.append(f"{k}={quoteattr(str(v))}")
+        elif isinstance(v, list):
+            children.extend(_to_xml(k, c) for c in v if isinstance(c, dict))
+    a = (" " + " ".join(attrs)) if attrs else ""
+    return f"<{tag}{a}>{''.join(children)}</{tag}>" if children else f"<{tag}{a}/>"
 
 
 # ---------------------------------------------------------------- virtual players
