@@ -189,6 +189,23 @@ card in the admin (**Charger plug**). The admin then:
 * handles several phones sharing one plug: off only when all are full, on
   when any is low
 
+**When something goes wrong** the node card shows a red warning, and Home
+Assistant gets a notification ("HouseCast charger problem"). The notification
+clears itself once the problem is fixed. Warnings are raised when:
+
+* the plug is **unavailable** in Home Assistant (dead, unplugged, off Wi-Fi)
+* the plug is **on but the phone isn't charging** for 3 minutes (dead
+  charger, cable or plug relay)
+* a phone is **on battery at 20% or less**
+
+**Worn batteries.** Old phones' batteries can show a healthy percentage yet
+sag under load. Off the charger they brown out, and they can get stuck
+rebooting until power comes back. Each card shows the battery's voltage,
+temperature and health, and flags a battery that looks worn. For such a
+phone, set the charging mode to **Always on (weak battery)**. Its plug then
+stays on, and you still get the warnings above if the plug or charger fails.
+Better still, replace the battery or use a phone that holds a charge.
+
 Many phones also have a built-in limit (Samsung: Settings > Battery >
 Protect battery, 85%), which needs no plug.
 

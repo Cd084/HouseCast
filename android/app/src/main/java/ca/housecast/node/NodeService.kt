@@ -221,6 +221,21 @@ class NodeService : Service() {
             val scale = b.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
             if (level >= 0) j.put("battery", level * 100 / scale)
             j.put("charging", b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0)
+            // Voltage/health let the admin spot worn batteries that show a fine %
+            // but sag under load (and would brown out off the charger).
+            val mv = b.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1)
+            if (mv in 2500..5000) j.put("battery_mv", mv)
+            val temp = b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+            if (temp != Int.MIN_VALUE) j.put("battery_temp_c", temp / 10.0)
+            j.put("battery_health", when (b.getIntExtra(BatteryManager.EXTRA_HEALTH, 0)) {
+                BatteryManager.BATTERY_HEALTH_GOOD -> "good"
+                BatteryManager.BATTERY_HEALTH_OVERHEAT -> "overheat"
+                BatteryManager.BATTERY_HEALTH_DEAD -> "dead"
+                BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE -> "over_voltage"
+                BatteryManager.BATTERY_HEALTH_COLD -> "cold"
+                BatteryManager.BATTERY_HEALTH_UNSPECIFIED_FAILURE -> "failure"
+                else -> "unknown"
+            })
         }
         @Suppress("DEPRECATION")
         val rssi = (applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager).connectionInfo?.rssi

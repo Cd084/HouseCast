@@ -55,8 +55,13 @@
       <span class="route"></span>
     </div>
     <div class="row small sync"></div>
+    <div class="row small fault" hidden></div>
     <div class="row small charge" hidden>
       <label>Charger plug <select class="plug"><option value="">None</option></select></label>
+      <select class="cmode" aria-label="Charging mode">
+        <option value="smart">Keep between limits</option>
+        <option value="always">Always on (weak battery)</option>
+      </select>
       <span class="plugst"></span>
     </div>
     <div class="row actions">

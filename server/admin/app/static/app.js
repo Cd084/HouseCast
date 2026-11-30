@@ -201,7 +201,18 @@ function nodeCard(n, s) {
   if (st.sync_error_ms != null) bits.push(`sync ${st.sync_error_ms.toFixed(1)} ms`);
   if (st.buffer_ms != null) bits.push(`buffer ${Math.round(st.buffer_ms)} ms`);
   if (st.underruns) bits.push(`${st.underruns} underruns`);
-  if (st.battery != null) bits.push(`🔋${st.battery}%${st.charging ? "⚡" : ""}`);
+  if (st.battery != null) {
+    let b = `🔋${st.battery}%${st.charging ? "⚡" : ""}`;
+    if (st.battery_mv) b += ` ${(st.battery_mv / 1000).toFixed(2)} V`;
+    if (st.battery_temp_c != null) b += ` ${Math.round(st.battery_temp_c)}°C`;
+    bits.push(b);
+    if (st.battery_health && st.battery_health !== "good" && st.battery_health !== "unknown") {
+      bits.push(`⚠ battery ${st.battery_health.replace("_", " ")}`);
+    } else if (!st.charging && st.battery >= 30 && st.battery_mv && st.battery_mv < 3550) {
+      // A healthy cell at 30%+ sits around 3.7 V; this low means it sags under load.
+      bits.push("⚠ battery looks worn (low voltage)");
+    }
+  }
   if (st.wifi_rssi != null) bits.push(`Wi-Fi ${st.wifi_rssi} dBm`);
   if (st.quiet) bits.push(
     st.quiet === "dnd" ? "🔕 quiet" : st.quiet === "volumes" ? "🔕 quiet (no DND access)" : st.quiet === "off" ? "🔔 other sounds ON" : `⚠ ${st.quiet}`
@@ -219,9 +230,17 @@ function nodeCard(n, s) {
     plug.value = cur;
     plug.onchange = () => editNode(n.id, { charge_plug: plug.value });
     const c = n.charge;
+    const mode = $(".cmode");
+    mode.hidden = !c;
+    mode.value = c?.mode || "smart";
+    mode.onchange = () => editNode(n.id, { charge_mode: mode.value });
     $(".plugst").textContent = c
-      ? [`plug ${c.state ?? "?"}`, `keeps ${s.charger.low}–${s.charger.high}%`, c.last_action].filter(Boolean).join(" · ")
+      ? [`plug ${c.state ?? "?"}`, c.mode === "always" ? "" : `keeps ${s.charger.low}–${s.charger.high}%`, c.last_action]
+          .filter(Boolean).join(" · ")
       : "";
+    const f = $(".fault");
+    f.hidden = !c?.fault;
+    f.textContent = c?.fault ? `⚠ ${c.fault}` : "";
   }
 
   const move = $(".move");

@@ -276,7 +276,10 @@ def build_state() -> dict[str, Any]:
         "server_version": SERVER_VERSION,
         "updates": updater.status(),
         "server_updates": redeployer.status(),
-        "charger": {"enabled": charger.enabled, "low": CHARGE_LOW, "high": CHARGE_HIGH, "error": charger.error},
+        "charger": {
+            "enabled": charger.enabled, "low": CHARGE_LOW, "high": CHARGE_HIGH, "error": charger.error,
+            "faults": charger.faults,
+        },
         "default_stream": DEFAULT_STREAM,
     }
 
@@ -329,6 +332,7 @@ class NodeEdit(BaseModel):
     group_id: str | None = None
     new_group: bool = False
     charge_plug: str | None = None  # HA switch entity; "" to clear
+    charge_mode: str | None = None  # "smart" (keep LOW-HIGH %) or "always" (plug stays on)
 
 
 @app.post("/api/nodes/{node_id}", dependencies=[Depends(require_admin)])
@@ -344,6 +348,12 @@ async def edit_node(node_id: str, body: NodeEdit) -> dict[str, Any]:
         if body.charge_plug and not body.charge_plug.startswith("switch."):
             raise HTTPException(400, "charge_plug must be a switch.* entity")
         charger.set_plug(node_id, body.charge_plug or None)
+        asyncio.create_task(charger.tick())
+    if body.charge_mode is not None:
+        try:
+            charger.set_mode(node_id, body.charge_mode)
+        except ValueError:
+            raise HTTPException(400, "charge_mode must be smart or always")
         asyncio.create_task(charger.tick())
     try:
         if node is not None:
@@ -491,7 +501,10 @@ class Heartbeat(BaseModel):
     buffer_ms: float | None = None
     underruns: int | None = None
     battery: int | None = None
-    charging: bool | None = None
+    charging: bool | None = None  # plugged into power (AC/USB/wireless)
+    battery_mv: int | None = None
+    battery_health: str | None = None  # good, overheat, dead, over_voltage, cold, failure, unknown
+    battery_temp_c: float | None = None
     wifi_rssi: int | None = None
     app_version: str | None = None
     quiet: str | None = None  # dnd | volumes | partial: ... | off
