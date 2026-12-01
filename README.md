@@ -2,9 +2,16 @@
 
 Whole-house synchronized audio for Plex, using old Android phones as speakers.
 
-Cast from Plexamp, Plex or DukeBoxarr to **HouseCast**, signed in as anyone in
+Cast from Plexamp, Plex or [DukeBoxarr](https://github.com/Cd084/dukeboxarr) to **HouseCast**, signed in as anyone in
 your Plex Home, and every room plays the same music at the same moment. Each room has an old phone
 plugged into an amp, radio or Bluetooth speaker.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/admin-dark.png">
+  <img alt="The HouseCast admin page: now playing, a phone waiting for approval, and two zones of phones with volume, delay, battery and charger-plug controls" src="docs/screenshots/admin-light.png">
+</picture>
+
+<sub>The web admin: what's playing and who cast it, a new phone waiting for approval, and each room's phone with its volume, sync, battery and smart-plug charging. The Garage card shows a charger warning.</sub>
 
 ```
  Plexamp / Plex / DukeBoxarr (any Plex Home user)   cast to "HouseCast"
@@ -319,6 +326,12 @@ HC_SNAPSERVER=host:1704 ./gradlew :app:testDebugUnitTest
   phones up to Android 12. Newer phones rely on the speaker's own auto-reconnect.
 * Pausing stops the stream. Nodes play silence, then re-align
   instantly when it resumes (counted as one "underrun").
+
+## Related projects
+
+* **[DukeBoxarr](https://github.com/Cd084/dukeboxarr)**: an old-school touch-screen jukebox for a Plex
+  music library. Pick HouseCast as its Plex player and the jukebox plays in
+  every room.
 
 ## License
 
