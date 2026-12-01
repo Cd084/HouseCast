@@ -1,7 +1,7 @@
 """Generates docs/house-light.svg and docs/house-dark.svg (the README diagram). Run: python docs/house_diagram.py"""
 from pathlib import Path
 
-OUT = Path(r"C:\Users\craig\housecast\docs")
+OUT = Path(__file__).parent
 
 THEMES = {
     "light": dict(bg="#ffffff", wall="#3b3a36", room="#faf8f3", room2="#f3efe6", ground="#e9e1d1", text="#1d1d1b",
