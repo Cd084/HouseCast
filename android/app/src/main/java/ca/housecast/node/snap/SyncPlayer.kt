@@ -98,7 +98,7 @@ class SyncPlayer(
             while (running) {
                 val now = System.nanoTime()
                 var nextOutUs: Long? = null
-                if (t.getTimestamp(ts) && ts.framePosition > 0) {
+                if (t.getTimestamp(ts) && ts.nanoTime > 0) {
                     if (ts.framePosition != lastTsFrame) {
                         lastTsFrame = ts.framePosition
                         tsStaleSince = now
@@ -107,16 +107,16 @@ class SyncPlayer(
                     // devices stop updating after a route change).
                     if (now - tsStaleSince < 1_000_000_000L) {
                         hasTimestamps = true
-                        nextOutUs = ts.nanoTime / 1000 + (framesWritten - ts.framePosition) * 1_000_000L / rate
+                        nextOutUs = ts.nanoTime / 1000 + pendingFrames(framesWritten, ts.framePosition) * 1_000_000L / rate
                     }
                 }
                 if (nextOutUs == null && framesWritten > rate / 2) {
                     // Fallback for devices without usable timestamps: head
                     // position plus the mixer's reported latency.
                     hasTimestamps = false
-                    val head = t.playbackHeadPosition.toLong() and 0xffffffffL
+                    val head = t.playbackHeadPosition.toLong()
                     val hwLatencyMs = getLatency?.let { (it.invoke(t) as Int) - trackBufMs }?.coerceAtLeast(0.0) ?: 0.0
-                    nextOutUs = now / 1000 + (framesWritten - head) * 1_000_000L / rate + (hwLatencyMs * 1000).toLong()
+                    nextOutUs = now / 1000 + pendingFrames(framesWritten, head) * 1_000_000L / rate + (hwLatencyMs * 1000).toLong()
                 }
                 val n = engine.render(buf, block, nextOutUs)
                 var off = 0
@@ -138,5 +138,15 @@ class SyncPlayer(
 
     companion object {
         private const val TAG = "HouseCast/Player"
+
+        /**
+         * Frames written but not yet heard. Android keeps the played-frame
+         * position in a 32-bit counter on many devices, so it wraps every 2^32
+         * frames (24.9 hours at 48 kHz) while our written count doesn't.
+         * Comparing the two directly then makes every chunk look ~25 h late
+         * and the node goes silent. The real gap is under a second, so the
+         * low 32 bits of the difference, read as signed, are always right.
+         */
+        fun pendingFrames(written: Long, position: Long): Long = (written - position).toInt().toLong()
     }
 }
