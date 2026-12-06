@@ -294,6 +294,15 @@ class NodeService : Service() {
         // Move the audio to the new output: reopen the track aimed at it.
         val device = OutputRoute.bluetoothDevice(audio, prefs.btDevice)
         NodeState.client?.player?.let { p -> exec.execute { safely { p.reopen(device) } } }
+        // Android keeps a separate media volume per output, so a Bluetooth
+        // speaker comes up at whatever it was last set to (often low). Set it
+        // again now, and once more after the speaker has synced its own
+        // volume with the phone (absolute volume), which can lower it again.
+        if (prefs.maxMediaVolume && !exec.isShutdown) {
+            val max = { safely { audio.setStreamVolume(AudioManager.STREAM_MUSIC, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC), 0) } }
+            exec.execute(max)
+            exec.schedule(max, 3, TimeUnit.SECONDS)
+        }
         // Tell the admin right away so it switches this node's latency offset.
         if (admin != null && !exec.isShutdown) exec.execute { safely { admin?.heartbeat(prefs.nodeId, status()) } }
         updateNotification()
