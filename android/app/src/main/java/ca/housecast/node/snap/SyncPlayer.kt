@@ -1,10 +1,12 @@
 package ca.housecast.node.snap
 
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTimestamp
 import android.media.AudioTrack
+import android.os.Build
 import android.os.Process
 import android.util.Log
 
@@ -24,6 +26,12 @@ class SyncPlayer(
     private var thread: Thread? = null
     private var track: AudioTrack? = null
 
+    /**
+     * Output to aim the track at (the node's Bluetooth speaker), or null for
+     * Android's default. Applied when the track opens; see [reopen].
+     */
+    @Volatile var preferredDevice: AudioDeviceInfo? = null
+
     /** Whether the track reports real presentation timestamps (vs. our estimate). */
     @Volatile var hasTimestamps = false
         private set
@@ -38,6 +46,22 @@ class SyncPlayer(
         running = false
         thread?.join(1000)
         thread = null
+    }
+
+    /**
+     * Closes the AudioTrack and opens a fresh one on [device]. Needed when the
+     * output changes: on many phones (Android 8 especially) a track that is
+     * already open stays on the speaker even after a Bluetooth speaker
+     * connects. The queued audio is kept; the engine re-aligns on the new
+     * output's timing by itself.
+     */
+    @Synchronized
+    fun reopen(device: AudioDeviceInfo?) {
+        preferredDevice = device
+        if (!running) return
+        stop()
+        engine.resync()
+        start()
     }
 
     /** volume 0..100 from snapserver; perceptual-ish curve. */
@@ -82,6 +106,7 @@ class SyncPlayer(
             AudioTrack.MODE_STREAM,
             AudioManager.AUDIO_SESSION_ID_GENERATE,
         )
+        if (Build.VERSION.SDK_INT >= 23) preferredDevice?.let { runCatching { t.setPreferredDevice(it) } }
         track = t
         applyGain()
         val trackBufMs = bufBytes * 1000.0 / (rate * format.frameBytes)

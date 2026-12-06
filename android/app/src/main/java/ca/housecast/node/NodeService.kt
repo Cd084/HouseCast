@@ -291,6 +291,9 @@ class NodeService : Service() {
         if (r == NodeState.route) return
         Log.i(TAG, "output route -> $r")
         NodeState.route = r
+        // Move the audio to the new output: reopen the track aimed at it.
+        val device = OutputRoute.bluetoothDevice(audio, prefs.btDevice)
+        NodeState.client?.player?.let { p -> exec.execute { safely { p.reopen(device) } } }
         // Tell the admin right away so it switches this node's latency offset.
         if (admin != null && !exec.isShutdown) exec.execute { safely { admin?.heartbeat(prefs.nodeId, status()) } }
         updateNotification()

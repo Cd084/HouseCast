@@ -69,6 +69,12 @@ class SyncEngine(
         }
     }
 
+    /** Forget the sync state (new output, new timing) but keep queued audio. */
+    fun resync() {
+        synced = false
+        errorUs = 0.0
+    }
+
     fun clear() {
         synchronized(lock) { queue.clear() }
         synced = false

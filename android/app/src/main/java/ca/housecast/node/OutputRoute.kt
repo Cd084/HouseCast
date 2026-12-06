@@ -37,5 +37,20 @@ data class OutputRoute(val key: String, val name: String) {
             devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_HDMI }?.let { return OutputRoute("hdmi", "HDMI") }
             return OutputRoute("speaker", "Phone speaker")
         }
+
+        /**
+         * The connected Bluetooth (A2DP) output to send audio to: the node's
+         * chosen speaker [mac] if Android tells us addresses (API 28+), else
+         * any connected one. Null when none is connected or on API < 23.
+         */
+        fun bluetoothDevice(am: AudioManager, mac: String): AudioDeviceInfo? {
+            if (Build.VERSION.SDK_INT < 23) return null
+            val bt = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
+            if (bt.isEmpty()) return null
+            if (Build.VERSION.SDK_INT >= 28 && mac.isNotBlank()) {
+                bt.firstOrNull { it.address.equals(mac, ignoreCase = true) }?.let { return it }
+            }
+            return bt.first()
+        }
     }
 }
