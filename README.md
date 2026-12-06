@@ -189,6 +189,51 @@ Tips for old phones:
 * Use a wired connection to the amp where you can. Aux has no hidden delay;
   Bluetooth needs calibration.
 
+### Bluetooth speakers
+
+A node can play through a Bluetooth speaker or radio instead of a cable.
+
+**Setup**
+
+1. Pair the speaker with the phone in Android's Bluetooth settings.
+2. In HouseCast Node, pick it under **Bluetooth speaker to keep connected**,
+   then tap **Save & restart node**.
+3. With the speaker connected and playing, tap **Calibrate** (in the app or
+   the admin). Bluetooth adds 100–300 ms of delay that Android doesn't
+   report, so without this that room plays behind the others.
+
+**What the node does by itself**
+
+* **Moves the audio when the output changes.** When the speaker connects or
+  disconnects, or a cable is plugged in or out, the node reopens its audio
+  output aimed at the right place. Many phones, Android 8 especially, would
+  otherwise leave the audio on the phone speaker when Bluetooth connects.
+  You hear a short blip at the switch.
+* **Turns the volume back up.** Android keeps a separate media volume for
+  each output, so a Bluetooth speaker comes back at whatever level it last
+  had. The node sets full volume again on every switch; use the amp or
+  speaker's own volume, or the admin slider.
+* **Uses the right delay.** The admin keeps one delay offset per output
+  (`bt:<speaker>`, `wired`, `speaker`) and switches to it automatically.
+* **Reconnects the speaker** when it drops: switched off, out of range, or
+  grabbed by someone's phone. It retries every 20 seconds. This uses a
+  hidden Android API that works on most phones up to Android 12. On newer
+  phones it relies on the speaker's own auto-reconnect.
+
+**If it doesn't play through the speaker**
+
+* Check the admin card: it shows the current output ("via BT001"). If it
+  says Phone speaker, Bluetooth isn't connected for media.
+* Turn the speaker off and on, or Bluetooth off and on, on the phone. The
+  node follows the reconnect.
+* In Android's Bluetooth settings for the speaker, make sure **Media audio**
+  is enabled, not just calls.
+* Turn off the speaker's **auto power-off**, if it has one. Some speakers
+  switch off after a few minutes of silence, for example while HouseCast is
+  paused.
+* Bluetooth and 2.4 GHz Wi-Fi share the same radio on many old phones.
+  If the audio stutters, put the phone on 5 GHz Wi-Fi.
+
 ## Battery care (smart plugs)
 
 Phones that sit on a charger at 100% for years swell their batteries. If you
@@ -330,7 +375,8 @@ HC_SNAPSERVER=host:1704 ./gradlew :app:testDebugUnitTest
   service. If the node was started at boot on Android 14+, open the app once
   (or calibrate from the app's own button).
 * Automatic Bluetooth reconnect uses a hidden Android API: it works on most
-  phones up to Android 12. Newer phones rely on the speaker's own auto-reconnect.
+  phones up to Android 12. Newer phones rely on the speaker's own auto-reconnect
+  (see [Bluetooth speakers](#bluetooth-speakers)).
 * Pausing stops the stream. Nodes play silence, then re-align
   instantly when it resumes (counted as one "underrun").
 
