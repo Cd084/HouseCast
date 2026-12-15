@@ -10,7 +10,9 @@
 #  - admin: web UI/API for nodes AND the built-in Plex player. The player
 #    registers itself as "HouseCast" with plex.tv under every Plex Home user
 #    (using the Home admin's token, HC_PLEX_TOKEN), so anyone in the house can
-#    cast to it from Plexamp, Plex or DukeBoxarr. Whoever casts last wins.
+#    cast to it from Plexamp, Plex or DukeBoxarr. It is also a Spotify Connect
+#    speaker (librespot), so Spotify apps on the LAN can play to it too
+#    (Premium only). Whoever casts last wins, Plex or Spotify.
 #
 # Only ONE fixed LAN IP is needed (HC_SERVER_IP): snapserver and admin share it
 # (admin joins snapserver's network namespace), because phones and Plex
@@ -52,6 +54,11 @@ services:
       HC_PLEX_PINS: ${HC_PLEX_PINS:-}
       HC_PLAYER_PORTS: ${HC_PLAYER_PORTS:-8}
       HC_PLAYER_DEBUG: ${HC_PLAYER_DEBUG:-}
+      HC_SPOTIFY: ${HC_SPOTIFY:-true}
+      HC_SPOTIFY_NAME: ${HC_SPOTIFY_NAME:-}
+      HC_SPOTIFY_BITRATE: ${HC_SPOTIFY_BITRATE:-320}
+      HC_SPOTIFY_VOLUME: ${HC_SPOTIFY_VOLUME:-100}
+      HC_SPOTIFY_ZEROCONF_PORT: ${HC_SPOTIFY_ZEROCONF_PORT:-}
       HC_HA_URL: ${HC_HA_URL:-}
       HC_HA_TOKEN: ${HC_HA_TOKEN:-}
       HC_CHARGE_LOW: ${HC_CHARGE_LOW:-40}

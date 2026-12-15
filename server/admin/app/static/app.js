@@ -113,16 +113,30 @@ function renderPlayers(s) {
       const body = document.createElement("div");
       const title = p.title ? `${p.title}` : p.reachable ? "Nothing playing" : `${name} unreachable`;
       const by = p.cast_by ? ` · cast by ${p.cast_by}` : "";
-      const users = Object.entries(s.plex_users || {});
-      const reg = users.length
-        ? users.map(([u, st]) => `${u}${st.startsWith("registered") ? "" : " (" + st + ")"}`).join(", ")
-        : "not registered with Plex yet (HC_PLEX_TOKEN?)";
-      body.innerHTML = `<div class="sub">${esc(name)} · ${esc(p.state)}${esc(by)}</div><div class="title">${esc(title)}</div>
+      const live = p.on_speakers && p.state !== "stopped" ? " · on the speakers" : "";
+      let note;
+      if (p.source === "spotify") {
+        note = p.note + (p.error ? ` (${p.error})` : "");
+      } else {
+        const users = Object.entries(s.plex_users || {});
+        const reg = users.length
+          ? users.map(([u, st]) => `${u}${st.startsWith("registered") ? "" : " (" + st + ")"}`).join(", ")
+          : "not registered with Plex yet (HC_PLEX_TOKEN?)";
+        note = `Cast target for: ${reg}`;
+      }
+      body.innerHTML = `<div class="sub">${esc(name)} · ${esc(p.state)}${esc(by)}${esc(live)}</div><div class="title">${esc(title)}</div>
         <div class="sub">${esc([p.artist, p.album].filter(Boolean).join(" — "))}</div>
-        <div class="sub small">Cast target for: ${esc(reg)}</div>`;
+        <div class="sub small">${esc(note)}</div>`;
       const ctl = document.createElement("div");
       ctl.className = "ctl";
-      for (const [label, action] of [["⏮", "skipPrevious"], [p.state === "playing" ? "⏸" : "▶", p.state === "playing" ? "pause" : "play"], ["⏭", "skipNext"]]) {
+      const playing = p.state === "playing";
+      const buttons = {
+        skipPrevious: ["⏮", "skipPrevious"],
+        playpause: [playing ? "⏸" : "▶", playing ? "pause" : "play"],
+        skipNext: ["⏭", "skipNext"],
+        stop: ["⏹", "stop"],
+      };
+      for (const [label, action] of (p.controls || ["skipPrevious", "playpause", "skipNext"]).map((c) => buttons[c])) {
         const b = document.createElement("button");
         b.textContent = label;
         b.disabled = !p.reachable;

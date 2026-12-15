@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.MusicNote
@@ -281,7 +282,8 @@ private fun PlayerCard(vm: RemoteViewModel, p: HcPlayer) {
             AlbumArt(p.art, Modifier.size(72.dp).clip(RoundedCornerShape(8.dp)))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text("${p.name} · ${p.state}", style = MaterialTheme.typography.labelMedium)
+                val live = if (p.onSpeakers && p.state != "stopped") " · on the speakers" else ""
+                Text("${p.name} · ${p.state}$live", style = MaterialTheme.typography.labelMedium)
                 Text(
                     p.title ?: if (p.reachable) "Nothing playing" else "${p.name} unreachable",
                     style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -289,12 +291,23 @@ private fun PlayerCard(vm: RemoteViewModel, p: HcPlayer) {
                 Text(listOfNotNull(p.artist, p.album).joinToString(" — "), style = MaterialTheme.typography.bodySmall,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row {
-                    IconButton(enabled = p.reachable, onClick = { vm.player(p, "skipPrevious") }) { Icon(Icons.Default.SkipPrevious, "Previous") }
                     val playing = p.state == "playing"
-                    IconButton(enabled = p.reachable, onClick = { vm.player(p, if (playing) "pause" else "play") }) {
-                        Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (playing) "Pause" else "Play")
+                    p.controls.forEach { c ->
+                        when (c) {
+                            "skipPrevious" -> IconButton(enabled = p.reachable, onClick = { vm.player(p, "skipPrevious") }) {
+                                Icon(Icons.Default.SkipPrevious, "Previous")
+                            }
+                            "playpause" -> IconButton(enabled = p.reachable, onClick = { vm.player(p, if (playing) "pause" else "play") }) {
+                                Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (playing) "Pause" else "Play")
+                            }
+                            "skipNext" -> IconButton(enabled = p.reachable, onClick = { vm.player(p, "skipNext") }) {
+                                Icon(Icons.Default.SkipNext, "Next")
+                            }
+                            "stop" -> IconButton(enabled = p.reachable, onClick = { vm.player(p, "stop") }) {
+                                Icon(Icons.Default.Stop, "Stop")
+                            }
+                        }
                     }
-                    IconButton(enabled = p.reachable, onClick = { vm.player(p, "skipNext") }) { Icon(Icons.Default.SkipNext, "Next") }
                 }
             }
         }

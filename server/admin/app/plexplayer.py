@@ -37,6 +37,8 @@ from xml.sax.saxutils import quoteattr
 
 import httpx
 
+from .output import BYTES_PER_MS, CHUNK, Output
+
 with warnings.catch_warnings():
     warnings.simplefilter("ignore", DeprecationWarning)
     import audioop  # stdlib until 3.13; plenty for a volume multiply
@@ -46,8 +48,6 @@ DEBUG = os.environ.get("HC_PLAYER_DEBUG", "").lower() in ("1", "true", "yes")
 
 PRODUCT = "HouseCast"
 VERSION = "1.0"
-BYTES_PER_MS = 48000 * 2 * 2 // 1000  # 192
-CHUNK = BYTES_PER_MS * 20  # 20 ms
 # Audio written to the FIFO is heard roughly this much later (FIFO + Snapcast
 # buffer). Used so the reported position matches what you hear.
 OUTPUT_LAG_MS = int(os.environ.get("HC_PLAYER_LAG_MS", "1300"))
@@ -71,14 +71,15 @@ class AudioEngine:
 
     READAHEAD_S = 60
 
-    def __init__(self, fifo: str, on_end: Callable[[int, bool], None]):
-        self.fifo = fifo
+    SOURCE = "plex"
+
+    def __init__(self, output: Output, on_end: Callable[[int, bool], None]):
+        self.output = output
         self.on_end = on_end  # (generation, failed) -- called from the pump thread
         self._lock = threading.Lock()
         self._proc: subprocess.Popen | None = None
         self._gen = 0
         self._paused = threading.Event()
-        self._fd: int | None = None
         self.volume = 1.0
         self.base_ms = 0
         self.bytes_out = 0
@@ -125,12 +126,6 @@ class AudioEngine:
         if self._proc and self._proc.poll() is None:
             self._proc.kill()
         self._proc = None
-
-    def _open_fifo(self) -> int:
-        if self._fd is None:
-            # Blocks until snapserver has the FIFO open for reading.
-            self._fd = os.open(self.fifo, os.O_WRONLY)
-        return self._fd
 
     def _decode(self, gen: int, proc: subprocess.Popen, q: "queue.Queue[bytes | None]") -> None:
         assert proc.stdout is not None
@@ -184,13 +179,15 @@ class AudioEngine:
                     data = audioop.mul(data, 2, self.volume)
                 tw = time.monotonic()
                 try:
-                    os.write(self._open_fifo(), data)
-                except (BrokenPipeError, OSError) as e:
+                    # Another source (Spotify) owns the speakers: hold this
+                    # chunk until the player pauses us or takes them back.
+                    while not self.output.write(self.SOURCE, data):
+                        if gen != self._gen:
+                            return
+                        time.sleep(0.05)
+                        tw = time.monotonic()
+                except OSError as e:
                     log.warning("fifo write failed (%s); reopening", e)
-                    with contextlib.suppress(OSError):
-                        if self._fd is not None:
-                            os.close(self._fd)
-                    self._fd = None
                     time.sleep(0.5)
                     continue
                 now = time.monotonic()
@@ -242,10 +239,12 @@ class Subscriber:
 class HouseCastPlayer:
     """The one real player. Virtual players (one per Plex user) all control it."""
 
-    def __init__(self, fifo: str, name: str):
+    def __init__(self, output: Output, name: str):
         self.name = name
         self.loop: asyncio.AbstractEventLoop | None = None
-        self.engine = AudioEngine(fifo, self._ended_threadsafe)
+        self.output = output
+        self.engine = AudioEngine(output, self._ended_threadsafe)
+        output.on_lost(AudioEngine.SOURCE, self._lost_threadsafe)
         self.http = httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=5.0), verify=False)
         self.state = "stopped"  # playing | paused | stopped | buffering
         self.server: Server | None = None
@@ -386,6 +385,8 @@ class HouseCastPlayer:
             await self._stop()
             return
         self.state = "paused" if paused else "playing"
+        if not paused:
+            self.output.claim(AudioEngine.SOURCE)
         self.engine.volume = self.volume / 100
         self._gen = self.engine.play(self._track_url(item), offset_ms, paused=paused)
         log.info("playing %s - %s", item.get("grandparentTitle") or item.get("originalTitle"), item.get("title"))
@@ -395,6 +396,19 @@ class HouseCastPlayer:
         self.engine.stop()
         self.state = "stopped"
         self._bump()
+
+    def _lost_threadsafe(self, new_owner: str) -> None:
+        """Another source took the speakers (last cast wins): pause, so the
+        Plex controller shows it and pressing play there takes them back."""
+        if self.loop:
+            self.loop.call_soon_threadsafe(lambda: self.loop.create_task(self._lost(new_owner)))  # type: ignore[union-attr]
+
+    async def _lost(self, new_owner: str) -> None:
+        if self.state == "playing" and not self.output.owns(AudioEngine.SOURCE):
+            log.info("%s took over the speakers; pausing Plex", new_owner)
+            self.engine.pause(True)
+            self.state = "paused"
+            self._bump()
 
     def _ended_threadsafe(self, gen: int, failed: bool) -> None:
         if self.loop:
@@ -444,6 +458,7 @@ class HouseCastPlayer:
             await self.play_media(vp, q)
         elif action == "play":
             if self.state == "paused":
+                self.output.claim(AudioEngine.SOURCE)
                 self.engine.pause(False)
                 self.state = "playing"
                 self._bump()

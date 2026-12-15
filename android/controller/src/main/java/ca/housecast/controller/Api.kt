@@ -77,6 +77,9 @@ data class HcPlayer(
     val art: String?,
     val timeMs: Long?,
     val durationMs: Long?,
+    /** Buttons this player supports: skipPrevious, playpause, skipNext, stop. */
+    val controls: List<String> = listOf("skipPrevious", "playpause", "skipNext"),
+    val onSpeakers: Boolean = false,
 )
 
 object StateParser {
@@ -110,6 +113,9 @@ object StateParser {
                     art = p.optStringOrNull("art"),
                     timeMs = p.optLongOrNull("time_ms"),
                     durationMs = p.optLongOrNull("duration_ms"),
+                    controls = p.optJSONArray("controls")?.let { a -> List(a.length()) { a.getString(it) } }
+                        ?: listOf("skipPrevious", "playpause", "skipNext"),
+                    onSpeakers = p.optBoolean("on_speakers"),
                 )
             }.toList(),
             latestAppVersion = j.optJSONObject("updates")?.optStringOrNull("latest"),

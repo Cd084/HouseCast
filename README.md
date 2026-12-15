@@ -3,8 +3,8 @@
 Whole-house synchronized audio for Plex, using old Android phones as speakers.
 
 Cast from Plexamp, Plex or [DukeBoxarr](https://github.com/Cd084/dukeboxarr) to **HouseCast**, signed in as anyone in
-your Plex Home, and every room plays the same music at the same moment. Each room has an old phone
-plugged into an amp, radio or Bluetooth speaker.
+your Plex Home, or pick **HouseCast** as a speaker in any Spotify app, and every room plays the same
+music at the same moment. Each room has an old phone plugged into an amp, radio or Bluetooth speaker.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/house-dark.svg">
@@ -21,13 +21,13 @@ plugged into an amp, radio or Bluetooth speaker.
 **Under the hood:**
 
 ```
- Plexamp / Plex / DukeBoxarr (any Plex Home user)   cast to "HouseCast"
-            │ Plex Companion API :32500-32507 (one port per Home user)
-            ▼
+ Plexamp / Plex / DukeBoxarr (any Plex Home user)   Spotify app (Premium)
+            │ Plex Companion API :32500-32507        │ Spotify Connect
+            ▼ (one port per Home user)               ▼ (mDNS)
  ┌──────────────── Docker host ─────────────────────────────┐
- │ housecast-admin   built-in Plex player + web admin +      │
- │      │            node API (FastAPI)                      │
- │      │ ffmpeg → raw PCM 48k/16/2 → /snapfifo/housecast     │
+ │ housecast-admin   built-in Plex player + librespot +      │
+ │      │            web admin + node API (FastAPI)          │
+ │      │ last cast wins → raw PCM 48k/16/2 → /snapfifo/...   │
  │      ▼                                                    │
  │ housecast-snapserver  Snapcast: timestamps every 20 ms    │
  │                       chunk with server time              │
@@ -136,6 +136,27 @@ whoever cast.
 
 The admin page shows which users the player is registered for.
 
+### Spotify Connect
+
+HouseCast is also a **Spotify Connect speaker**: open Spotify on any phone or
+computer on the same network, tap the devices icon and pick **HouseCast**.
+It uses [librespot](https://github.com/librespot-org/librespot) (built into
+the admin image), so it works with any Spotify account, but Spotify only
+allows Connect playback with **Premium**.
+
+* **Last cast wins, across Plex and Spotify.** Starting Spotify pauses the
+  Plex player (Plexamp shows it paused; press play there to take the speakers
+  back). Casting from Plex, or pressing play on it, drops the Spotify session,
+  so the Spotify app no longer shows HouseCast as playing.
+* Several Spotify users: the most recent one to pick HouseCast takes over.
+* The device is found over mDNS, so phones must be on the same LAN/VLAN as
+  `HC_SERVER_IP`. After someone has used it once, their login is remembered
+  (`/data/spotify`), so it also shows up for them from other networks.
+* Volume: the Spotify app's slider controls HouseCast's Spotify volume
+  (starting at `HC_SPOTIFY_VOLUME`); room volumes still apply on top.
+* The admin page shows what Spotify is playing and who cast it, with a stop
+  button. Turn it off with `HC_SPOTIFY=false`.
+
 ### Networking
 
 Only **one fixed IP** is needed: `HC_SERVER_IP`. snapserver and the admin
@@ -150,6 +171,7 @@ single-NIC host you can use `network_mode: host` instead.
 | snapserver | 1705 / 1780 | admin (JSON-RPC); 1780 also serves Snapcast's own web UI if installed |
 | admin | 8080 | you (web UI); nodes (API); advertised over mDNS as `_housecast._tcp` |
 | admin | 32500-32507 | Plex player API, one port per Plex Home user |
+| admin | 5353/udp + `HC_SPOTIFY_ZEROCONF_PORT` (random by default) | Spotify Connect discovery |
 
 ### Admin settings (`.env`)
 
@@ -157,6 +179,10 @@ single-NIC host you can use `network_mode: host` instead.
 |---|---|
 | `HC_PLEX_TOKEN` | Plex Home admin token; registers the player for every Home user |
 | `HC_PLEX_USERS` / `HC_PLEX_PINS` | Limit to some Home users / PINs for protected users |
+| `HC_SPOTIFY` | `false` turns off the Spotify Connect speaker (default on) |
+| `HC_SPOTIFY_NAME` | Name shown in Spotify (default: `HC_PLAYER_NAME`) |
+| `HC_SPOTIFY_BITRATE` / `HC_SPOTIFY_VOLUME` | 96/160/320 kbit/s (default 320) / starting volume 0-100 (default 100) |
+| `HC_SPOTIFY_ZEROCONF_PORT` | Fixed port for Spotify's discovery handshake (default random) |
 | `HC_HA_URL` / `HC_HA_TOKEN` | Home Assistant for battery care (smart plugs) |
 | `HC_CHARGE_LOW` / `HC_CHARGE_HIGH` | Plug on / off thresholds, default 40 / 80 % |
 | `HC_ADMIN_PASSWORD` | Turns on basic auth (user `admin`) for the web UI |
@@ -341,6 +367,8 @@ server/
   snapserver/   Debian's snapserver + config (pcm, 1000 ms buffer)
   admin/        FastAPI admin + node API + web UI + built-in Plex player
                 (app/plexplayer.py: Plex Companion player, ffmpeg → FIFO;
+                 app/spotify.py: Spotify Connect via librespot → FIFO;
+                 app/output.py: the shared FIFO, last cast wins;
                  app/updates.py: mirrors the latest GitHub Release APKs;
                  app/charger.py: Home Assistant smart-plug battery care)
 android/controller/  HouseCast Remote: admin app (Compose, minSdk 26)

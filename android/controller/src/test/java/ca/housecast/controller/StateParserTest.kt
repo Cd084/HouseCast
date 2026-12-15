@@ -60,5 +60,15 @@ class StateParserTest {
         assertEquals(0, s.nodes.size)
         assertEquals("unknown", s.players.single().state)
         assertNull(s.players.single().title)
+        assertEquals(listOf("skipPrevious", "playpause", "skipNext"), s.players.single().controls)
+    }
+
+    @Test
+    fun parsesSpotifyPlayerControls() {
+        val s = StateParser.parse("""{"snapserver":{"connected":true,"host":"h"},"nodes":[],"groups":[],"streams":[],"players":{"HouseCast":{"reachable":true,"state":"paused","controls":["skipPrevious","playpause","skipNext"]},"Spotify":{"reachable":true,"state":"playing","title":"Song","on_speakers":true,"controls":["stop"]}},"auto_approve":false}""")
+        val spotify = s.players.single { it.name == "Spotify" }
+        assertEquals(listOf("stop"), spotify.controls)
+        assertEquals(true, spotify.onSpeakers)
+        assertEquals(false, s.players.single { it.name == "HouseCast" }.onSpeakers)
     }
 }

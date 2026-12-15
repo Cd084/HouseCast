@@ -27,8 +27,10 @@ from pydantic import BaseModel, Field
 
 from .charger import Charger
 from .db import NodeDB
+from .output import Output
 from .plexplayer import HouseCastPlayer, Registrar, companion_app
 from .snapcast import SnapcastClient, SnapcastError
+from .spotify import SpotifyReceiver
 from .updates import ServerRedeployer, Updater
 
 logging.basicConfig(level=os.environ.get("HC_LOG_LEVEL", "INFO"), format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -53,6 +55,13 @@ PLEX_PINS = dict(
 )
 PLAYER_BASE_PORT = int(os.environ.get("HC_PLAYER_BASE_PORT", "32500"))
 PLAYER_PORTS = list(range(PLAYER_BASE_PORT, PLAYER_BASE_PORT + int(os.environ.get("HC_PLAYER_PORTS", "8"))))
+# Spotify Connect receiver (librespot): HouseCast also shows up in Spotify apps.
+SPOTIFY = os.environ.get("HC_SPOTIFY", "true").lower() in ("1", "true", "yes")
+SPOTIFY_NAME = os.environ.get("HC_SPOTIFY_NAME", "") or PLAYER_NAME
+SPOTIFY_BITRATE = int(os.environ.get("HC_SPOTIFY_BITRATE", "320"))
+SPOTIFY_VOLUME = int(os.environ.get("HC_SPOTIFY_VOLUME", "100"))
+SPOTIFY_ZEROCONF_PORT = int(os.environ.get("HC_SPOTIFY_ZEROCONF_PORT", "0") or 0)
+SPOTIFY_EVENT_PORT = int(os.environ.get("HC_SPOTIFY_EVENT_PORT", "5099"))
 # Battery care: Home Assistant smart plugs keep node phones between LOW and HIGH %.
 HA_URL = os.environ.get("HC_HA_URL", "")
 HA_TOKEN = os.environ.get("HC_HA_TOKEN", "")
@@ -74,7 +83,16 @@ REDEPLOY_WEBHOOK = os.environ.get("HC_REDEPLOY_WEBHOOK", "")
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 db = NodeDB(str(DATA_DIR / "housecast.db"))
 snap = SnapcastClient(SNAP_HOST, SNAP_CONTROL_PORT)
-player = HouseCastPlayer(PLAYER_FIFO, PLAYER_NAME)
+# One FIFO, one owner at a time: whoever cast last (Plex or Spotify) wins.
+output = Output(PLAYER_FIFO)
+player = HouseCastPlayer(output, PLAYER_NAME)
+spotify = (
+    SpotifyReceiver(
+        output, SPOTIFY_NAME, DATA_DIR / "spotify", SPOTIFY_EVENT_PORT,
+        bitrate=SPOTIFY_BITRATE, initial_volume=SPOTIFY_VOLUME, zeroconf_port=SPOTIFY_ZEROCONF_PORT,
+    )
+    if SPOTIFY else None
+)
 registrar = Registrar(
     PLEX_TOKEN, ADVERTISE_HOST or SNAP_PUBLIC_HOST, PLAYER_PORTS, PLAYER_NAME,
     db.kv_get, db.kv_set, PLEX_USERS, PLEX_PINS,
@@ -164,6 +182,8 @@ STATIC = Path(__file__).parent / "static"
 async def startup() -> None:
     asyncio.create_task(snap.run())
     asyncio.create_task(player.run())
+    if spotify:
+        asyncio.create_task(spotify.run())
     asyncio.create_task(charger.run())
     if UPDATE_REPO:
         asyncio.create_task(updater.run())
@@ -270,7 +290,7 @@ def build_state() -> dict[str, Any]:
             for g in snap.groups()
         ],
         "streams": [{"id": s["id"], "status": s.get("status")} for s in streams],
-        "players": {PLAYER_NAME: {"reachable": True, **player.now_playing()}},
+        "players": players_view(),
         "plex_users": registrar.status,
         "auto_approve": AUTO_APPROVE,
         "server_version": SERVER_VERSION,
@@ -282,6 +302,17 @@ def build_state() -> dict[str, Any]:
         },
         "default_stream": DEFAULT_STREAM,
     }
+
+
+def players_view() -> dict[str, Any]:
+    plex = {
+        "reachable": True, "source": "plex", "on_speakers": output.owns("plex"),
+        "controls": ["skipPrevious", "playpause", "skipNext"], **player.now_playing(),
+    }
+    out = {PLAYER_NAME: plex}
+    if spotify:
+        out["Spotify"] = spotify.now_playing()
+    return out
 
 
 def _node_view(n: dict[str, Any] | None, c: dict[str, Any] | None, now: float) -> dict[str, Any]:
@@ -464,6 +495,11 @@ async def ha_switches() -> list[dict[str, str]]:
 
 @app.post("/api/players/{name}/{action}", dependencies=[Depends(require_admin)])
 async def player_action(name: str, action: str) -> dict[str, str]:
+    if name == "Spotify" and spotify:
+        if action not in {"stop", "pause"}:
+            raise HTTPException(400, f"unsupported action {action}")
+        spotify.stop()
+        return {"ok": action}
     if name != PLAYER_NAME:
         raise HTTPException(404, "no such player")
     if action not in {"play", "pause", "skipNext", "skipPrevious", "stop"}:
@@ -642,7 +678,10 @@ async def restore(request: Request) -> dict[str, Any]:
 
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
-    return {"ok": True, "snapserver": snap.connected, "player": player.state, "plex_users": registrar.status}
+    return {
+        "ok": True, "snapserver": snap.connected, "player": player.state, "plex_users": registrar.status,
+        "spotify": spotify.state if spotify else "off", "speakers": output.owner,
+    }
 
 
 @app.exception_handler(SnapcastError)
