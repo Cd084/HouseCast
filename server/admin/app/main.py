@@ -219,8 +219,14 @@ async def advertise() -> None:
 
 
 @app.get("/", dependencies=[Depends(require_admin)])
-async def index() -> FileResponse:
-    return FileResponse(STATIC / "index.html")
+async def index():
+    """index.html with the server version on its script/style URLs, so
+    browsers fetch the new ones after an update instead of a cached copy."""
+    from fastapi.responses import HTMLResponse
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    for asset in ("/static/app.js", "/static/style.css"):
+        html = html.replace(f'"{asset}"', f'"{asset}?v={SERVER_VERSION}"')
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
