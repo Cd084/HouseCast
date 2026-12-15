@@ -153,10 +153,12 @@ class ServerRedeployer:
     async def check(self) -> None:
         r = await self.http.get(
             f"https://api.github.com/repos/{self.repo}/actions/workflows/{self.WORKFLOW}/runs",
-            params={"branch": "main", "status": "success", "per_page": 1},
+            # Not status=success: GitHub's filtered list can lag new runs by
+            # hours (seen 2026-12-15). Filter here instead.
+            params={"branch": "main", "per_page": 10},
         )
         r.raise_for_status()
-        runs = r.json().get("workflow_runs") or []
+        runs = [x for x in r.json().get("workflow_runs") or [] if x.get("conclusion") == "success"]
         if not runs:
             return
         sha = runs[0]["head_sha"][:12]
