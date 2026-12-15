@@ -1,6 +1,6 @@
 # HouseCast
 
-Whole-house synchronized audio for Plex, using old Android phones as speakers.
+Whole-house synchronized audio for Plex and Spotify, using old Android phones as speakers.
 
 Cast from Plexamp, Plex or [DukeBoxarr](https://github.com/Cd084/dukeboxarr) to **HouseCast**, signed in as anyone in
 your Plex Home, or pick **HouseCast** as a speaker in any Spotify app, and every room plays the same
