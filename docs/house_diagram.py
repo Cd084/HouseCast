@@ -6,10 +6,10 @@ OUT = Path(__file__).parent
 THEMES = {
     "light": dict(bg="#ffffff", wall="#3b3a36", room="#faf8f3", room2="#f3efe6", ground="#e9e1d1", text="#1d1d1b",
                   muted="#6b6b66", dev="#ffffff", devs="#3b3a36", accent="#c9682b", bt="#2f6fde", wire="#3b3a36",
-                  roof="#efe7da", sky="#ffffff", tree="#7fa66b", trunk="#8a6a4a", server="#2d2d2a", servert="#f4f4f1"),
+                  roof="#efe7da", sky="#ffffff", tree="#7fa66b", trunk="#8a6a4a", server="#2d2d2a", servert="#f4f4f1", spotify="#1db954"),
     "dark": dict(bg="#0d1117", wall="#c9c9c2", room="#171a1f", room2="#1c2026", ground="#2a251d", text="#ecece8",
                  muted="#9a9a93", dev="#22262c", devs="#c9c9c2", accent="#e08a4f", bt="#6b9cff", wire="#c9c9c2",
-                 roof="#1f232a", sky="#0d1117", tree="#5f8a4f", trunk="#7a5d40", server="#e6e6e0", servert="#16181c"),
+                 roof="#1f232a", sky="#0d1117", tree="#5f8a4f", trunk="#7a5d40", server="#e6e6e0", servert="#16181c", spotify="#1ed760"),
 }
 
 W, H = 1200, 760
@@ -163,27 +163,42 @@ def svg(t):
     bt_link(1076, GY - 48, 1110, GY - 32)
 
     # ---- casting from anywhere (left)
-    text(24, 190, "Cast from anywhere", 16, 700)
-    text(24, 209, "signed in as anyone", 12, fill=t["muted"])
-    text(24, 224, "in your Plex Home", 12, fill=t["muted"])
+    text(24, 176, "Cast from anywhere", 16, 700)
+    text(24, 195, "anyone in your Plex Home,", 12, fill=t["muted"])
+    text(24, 210, "or any Spotify app", 12, fill=t["muted"])
     # Plexamp on a phone
-    a(f'<rect x="58" y="254" width="34" height="60" rx="6" fill="{t["dev"]}" stroke="{t["devs"]}" stroke-width="1.8"/>')
-    a(f'<rect x="63" y="262" width="24" height="38" rx="2" fill="{t["text"]}" opacity=".85"/>')
-    a(f'<path d="M70 274 l10 6 l-10 6z" fill="{t["bg"]}"/>')
-    text(104, 280, "Plexamp", 14, 600)
-    text(104, 296, "or Plex", 12, fill=t["muted"])
+    a(f'<rect x="58" y="232" width="34" height="58" rx="6" fill="{t["dev"]}" stroke="{t["devs"]}" stroke-width="1.8"/>')
+    a(f'<rect x="63" y="240" width="24" height="36" rx="2" fill="{t["text"]}" opacity=".85"/>')
+    a(f'<path d="M70 251 l10 6 l-10 6z" fill="{t["bg"]}"/>')
+    text(104, 257, "Plexamp", 14, 600)
+    text(104, 273, "or Plex", 12, fill=t["muted"])
     # DukeBoxarr on a tablet
-    a(f'<rect x="40" y="356" width="88" height="60" rx="7" fill="{t["dev"]}" stroke="{t["devs"]}" stroke-width="1.8"/>')
-    a(f'<rect x="47" y="363" width="74" height="46" rx="2" fill="{t["text"]}" opacity=".85"/>')
+    a(f'<rect x="40" y="310" width="88" height="58" rx="7" fill="{t["dev"]}" stroke="{t["devs"]}" stroke-width="1.8"/>')
+    a(f'<rect x="47" y="317" width="74" height="44" rx="2" fill="{t["text"]}" opacity=".85"/>')
     for i in range(3):
-        a(f'<rect x="{52+i*23}" y="368" width="19" height="36" rx="1.5" fill="{t["bg"]}" opacity=".85"/>')
-    text(140, 382, "DukeBoxarr", 14, 600)
-    text(140, 398, "jukebox", 12, fill=t["muted"])
-    # cast arrows -> HouseCast server
-    a(f'<path d="M96 318 C 120 470, 200 566, 264 562" fill="none" stroke="{t["accent"]}" stroke-width="2.4" marker-end="url(#arA)"/>')
-    a(f'<path d="M84 420 C 100 520, 190 586, 264 582" fill="none" stroke="{t["accent"]}" stroke-width="2.4" marker-end="url(#arA)"/>')
-    text(90, 500, "cast to", 12, 600, t["accent"], "end")
-    text(90, 515, "“HouseCast”", 12, 600, t["accent"], "end")
+        a(f'<rect x="{52+i*23}" y="322" width="19" height="34" rx="1.5" fill="{t["bg"]}" opacity=".85"/>')
+    text(140, 335, "DukeBoxarr", 14, 600)
+    text(140, 351, "jukebox", 12, fill=t["muted"])
+    # Spotify on a laptop (Spotify Connect)
+    a(f'<rect x="46" y="388" width="76" height="48" rx="4" fill="{t["dev"]}" stroke="{t["devs"]}" stroke-width="1.8"/>')
+    a(f'<rect x="52" y="394" width="64" height="36" rx="1.5" fill="{t["text"]}" opacity=".85"/>')
+    a(f'<circle cx="84" cy="412" r="11" fill="{t["spotify"]}"/>')
+    a(f'<path d="M80.5 406.5 l9 5.5 l-9 5.5z" fill="{t["bg"]}"/>')
+    a(f'<path d="M36 438 h96 l-7 7 h-82 z" fill="{t["dev"]}" stroke="{t["devs"]}" stroke-width="1.8" stroke-linejoin="round"/>')
+    text(140, 409, "Spotify", 14, 600)
+    text(140, 425, "Premium", 12, fill=t["muted"])
+    # cast arrows -> HouseCast server: each runs right from its device, then
+    # down a channel beside the house (nested, so they never cross)
+    def cast_arrow(x0, y0, xc, y1):
+        r = 10
+        a(f'<path d="M{x0} {y0} H{xc-r} Q{xc} {y0} {xc} {y0+r} V{y1-r} Q{xc} {y1} {xc+r} {y1} H264" fill="none" '
+          f'stroke="{t["accent"]}" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#arA)"/>')
+
+    cast_arrow(172, 262, 238, 550)
+    cast_arrow(222, 342, 228, 566)
+    cast_arrow(200, 418, 218, 582)
+    text(206, 506, "cast to “HouseCast”", 12, 600, t["accent"], "end")
+    text(206, 521, "last cast wins", 11, 400, t["muted"], "end")
 
     # ---- legend
     LY = H - 52

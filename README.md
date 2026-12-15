@@ -8,15 +8,15 @@ music at the same moment. Each room has an old phone plugged into an amp, radio 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/house-dark.svg">
-  <img alt="A house cut-away: Plexamp or DukeBoxarr casts to the HouseCast server in the basement, next to the Plex server. HouseCast sends one synced stream over Wi-Fi to an old phone in each room: wired to amps and speakers in the kitchen, living room, office and rec room, and over Bluetooth to a speaker in the bedroom, a jobsite radio in the garage and a speaker in the backyard." src="docs/house-light.svg">
+  <img alt="A house cut-away: Plexamp, DukeBoxarr or a Spotify app casts to the HouseCast server in the basement, next to the Plex server. HouseCast sends one synced stream over Wi-Fi to an old phone in each room: wired to amps and speakers in the kitchen, living room, office and rec room, and over Bluetooth to a speaker in the bedroom, a jobsite radio in the garage and a speaker in the backyard." src="docs/house-light.svg">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/admin-dark.png">
-  <img alt="The HouseCast admin page: now playing, a phone waiting for approval, and two zones of phones with volume, delay, battery and charger-plug controls" src="docs/screenshots/admin-light.png">
+  <img alt="The HouseCast admin page: Spotify on the speakers with the Plex player paused, a phone waiting for approval, and two zones of phones with volume, delay, battery and charger-plug controls" src="docs/screenshots/admin-light.png">
 </picture>
 
-<sub>The web admin: what's playing and who cast it, a new phone waiting for approval, and each room's phone with its volume, sync, battery and smart-plug charging. The Garage card shows a charger warning.</sub>
+<sub>The web admin: what's playing and who cast it (here Spotify took over from Plex, which paused), a new phone waiting for approval, and each room's phone with its volume, sync, battery and smart-plug charging. The Garage card shows a charger warning.</sub>
 
 **Under the hood:**
 
