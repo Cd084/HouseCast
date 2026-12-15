@@ -183,7 +183,7 @@ single-NIC host you can use `network_mode: host` instead.
 | `HC_SPOTIFY_NAME` | Name shown in Spotify (default: `HC_PLAYER_NAME`) |
 | `HC_SPOTIFY_BITRATE` / `HC_SPOTIFY_VOLUME` | 96/160/320 kbit/s (default 320) / starting volume 0-100 (default 100) |
 | `HC_SPOTIFY_ZEROCONF_PORT` | Fixed port for Spotify's discovery handshake (default random) |
-| `HC_HA_URL` / `HC_HA_TOKEN` | Home Assistant for battery care (smart plugs) |
+| `HC_HA_URL` / `HC_HA_TOKEN` | Home Assistant for battery care (charger smart plugs) |
 | `HC_CHARGE_LOW` / `HC_CHARGE_HIGH` | Plug on / off thresholds, default 40 / 80 % |
 | `HC_ADMIN_PASSWORD` | Turns on basic auth (user `admin`) for the web UI |
 | `HC_NODE_TOKEN` | Nodes must send this token (set the same value in the app) |
@@ -206,7 +206,7 @@ single-NIC host you can use `network_mode: host` instead.
 
 Tips for old phones:
 
-* Keep them on charge, but not at 100% all the time (see Battery care).
+* Keep them on charge, but not at 100% all the time (see [Battery care](#battery-care-home-assistant)).
 * Turn off "battery optimization" and any OEM "app killer" for HouseCast.
 * Leave **Quiet phone** on (default): the app holds ringer, notification,
   alarm and system volumes at 0. Tap **Allow Do Not Disturb access** once so it
@@ -260,12 +260,14 @@ A node can play through a Bluetooth speaker or radio instead of a cable.
 * Bluetooth and 2.4 GHz Wi-Fi share the same radio on many old phones.
   If the audio stutters, put the phone on 5 GHz Wi-Fi.
 
-## Battery care (smart plugs)
+## Battery care (Home Assistant)
 
 Phones that sit on a charger at 100% for years swell their batteries. If you
-use Home Assistant, put each phone's charger on a smart plug, set `HC_HA_URL`
-and `HC_HA_TOKEN` (a long-lived access token), and pick the plug on each node's
-card in the admin (**Charger plug**). The admin then:
+use [Home Assistant](https://www.home-assistant.io/), HouseCast can switch each
+phone's charger on and off through a smart plug. Put the charger on a plug that
+Home Assistant controls, set `HC_HA_URL` and `HC_HA_TOKEN` (a long-lived access
+token), and pick the plug on each node's card in the admin (**Charger plug**).
+The admin then:
 
 * turns the plug **off** when the phone reaches `HC_CHARGE_HIGH` (default 80%)
 * turns it back **on** at `HC_CHARGE_LOW` (default 40%)
@@ -293,6 +295,13 @@ Better still, replace the battery or use a phone that holds a charge.
 
 Many phones also have a built-in limit (Samsung: Settings > Battery >
 Protect battery, 85%), which needs no plug.
+
+**Which smart plugs.** Any plug that shows up in Home Assistant as a switch
+(a `switch.` entity) works; the **Charger plug** picker lists them. We've
+tested with several TP-Link Kasa smart plugs, using Home Assistant's
+[TP-Link Smart Home](https://www.home-assistant.io/integrations/tplink/)
+integration. Plugs that work locally, without a cloud account, are the best
+fit, so charging keeps working when the internet is down.
 
 ## Admin
 
